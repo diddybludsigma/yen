@@ -1,0 +1,12 @@
+# earlier builds under the old name
+old/
+node_modules/
+
+# These previews were taken with a real Roblox account on screen (name or avatar).
+# Delete the lines below to publish them too.
+previews/overview.png
+previews/drag-boxes.png
+previews/compact-minimize.png
+previews/island-dropping.png
+previews/key-screen.png
+previews/loader-*.png

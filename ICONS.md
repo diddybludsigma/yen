@@ -1,0 +1,91 @@
+# Icons
+
+Yen ships with every [Radix Icon](https://icon-sets.iconify.design/radix-icons) (332 icons, MIT licence, by WorkOS). Use an icon by its name, for example `Icon = "gear"`. Leave `Icon` out to get the letter icon instead.
+
+Open [icons.html](icons.html) in a browser to see them all, search, and click one to copy its name.
+
+| | | | |
+|---|---|---|---|
+| `accessibility` | `corner-bottom-right` | `height` | `rotate-counter-clockwise` |
+| `activity-log` | `corner-top-left` | `hobby-knife` | `row-spacing` |
+| `align-baseline` | `corner-top-right` | `home` | `rows` |
+| `align-bottom` | `corners` | `iconjar-logo` | `ruler-horizontal` |
+| `align-center-horizontally` | `countdown-timer` | `id-card` | `ruler-square` |
+| `align-center-vertically` | `counter-clockwise-clock` | `image` | `scissors` |
+| `align-left` | `crop` | `info-circled` | `section` |
+| `align-right` | `cross-1` | `input` | `server` |
+| `align-top` | `cross-2` | `instagram-logo` | `sewing-pin` |
+| `all-sides` | `cross-circled` | `keyboard` | `sewing-pin-filled` |
+| `angle` | `crosshair-1` | `lap-timer` | `shadow` |
+| `archive` | `crosshair-2` | `laptop` | `shadow-inner` |
+| `arrow-bottom-left` | `crumpled-paper` | `layers` | `shadow-none` |
+| `arrow-bottom-right` | `cube` | `layout` | `shadow-outer` |
+| `arrow-down` | `cursor-arrow` | `letter-case-capitalize` | `share-1` |
+| `arrow-left` | `cursor-text` | `letter-case-lowercase` | `share-2` |
+| `arrow-right` | `dash` | `letter-case-toggle` | `shuffle` |
+| `arrow-top-left` | `dashboard` | `letter-case-uppercase` | `size` |
+| `arrow-top-right` | `database` | `letter-spacing` | `sketch-logo` |
+| `arrow-up` | `desktop` | `lightning-bolt` | `slash` |
+| `aspect-ratio` | `dimensions` | `line-height` | `slider` |
+| `avatar` | `disc` | `link-1` | `space-between-horizontally` |
+| `backpack` | `discord-logo` | `link-2` | `space-between-vertically` |
+| `badge` | `divider-horizontal` | `link-break-1` | `space-evenly-horizontally` |
+| `bar-chart` | `divider-vertical` | `link-break-2` | `space-evenly-vertically` |
+| `bell` | `dot` | `link-none-1` | `speaker-loud` |
+| `blending-mode` | `dot-filled` | `link-none-2` | `speaker-moderate` |
+| `bookmark` | `dots-horizontal` | `linkedin-logo` | `speaker-off` |
+| `bookmark-filled` | `dots-vertical` | `list-bullet` | `speaker-quiet` |
+| `border-all` | `double-arrow-down` | `lock-closed` | `square` |
+| `border-bottom` | `double-arrow-left` | `lock-open-1` | `stack` |
+| `border-dashed` | `double-arrow-right` | `lock-open-2` | `star` |
+| `border-dotted` | `double-arrow-up` | `loop` | `star-filled` |
+| `border-left` | `download` | `magic-wand` | `stitches-logo` |
+| `border-none` | `drag-handle-dots-1` | `magnifying-glass` | `stop` |
+| `border-right` | `drag-handle-dots-2` | `margin` | `stopwatch` |
+| `border-solid` | `drag-handle-horizontal` | `mask-off` | `stretch-horizontally` |
+| `border-split` | `drag-handle-vertical` | `mask-on` | `stretch-vertically` |
+| `border-style` | `drawing-pin` | `minimize` | `strikethrough` |
+| `border-top` | `drawing-pin-filled` | `minus` | `sun` |
+| `border-width` | `dropdown-menu` | `minus-circled` | `switch` |
+| `box` | `enter` | `mix` | `symbol` |
+| `box-model` | `enter-full-screen` | `mixer-horizontal` | `table` |
+| `button` | `envelope-closed` | `mixer-vertical` | `target` |
+| `calendar` | `envelope-open` | `mobile` | `text` |
+| `camera` | `eraser` | `modulz-logo` | `text-align-bottom` |
+| `card-stack` | `exclamation-circled` | `moon` | `text-align-center` |
+| `card-stack-minus` | `exclamation-mark` | `move` | `text-align-justify` |
+| `card-stack-plus` | `exclamation-triangle` | `notion-logo` | `text-align-left` |
+| `caret-down` | `exit` | `opacity` | `text-align-middle` |
+| `caret-left` | `exit-full-screen` | `open-in-new-window` | `text-align-right` |
+| `caret-right` | `external-link` | `overline` | `text-align-top` |
+| `caret-sort` | `eye-closed` | `padding` | `text-none` |
+| `caret-up` | `eye-none` | `panel-bottom` | `thick-arrow-down` |
+| `chat-bubble` | `eye-open` | `panel-bottom-minimized` | `thick-arrow-left` |
+| `check` | `face` | `panel-left` | `thick-arrow-right` |
+| `check-circled` | `figma-logo` | `panel-left-minimized` | `thick-arrow-up` |
+| `checkbox` | `file` | `panel-right` | `timer` |
+| `chevron-down` | `file-minus` | `panel-right-minimized` | `tokens` |
+| `chevron-left` | `file-plus` | `paper-plane` | `track-next` |
+| `chevron-right` | `file-text` | `pause` | `track-previous` |
+| `chevron-up` | `filter` | `pencil-1` | `transform` |
+| `circle` | `font-bold` | `pencil-2` | `transparency-grid` |
+| `circle-backslash` | `font-family` | `people` | `trash` |
+| `clipboard` | `font-italic` | `person` | `triangle-down` |
+| `clipboard-copy` | `font-roman` | `pie-chart` | `triangle-left` |
+| `clock` | `font-size` | `pilcrow` | `triangle-right` |
+| `code` | `font-style` | `pin-bottom` | `triangle-up` |
+| `codesandbox-logo` | `frame` | `pin-left` | `twitter-logo` |
+| `color-wheel` | `framer-logo` | `pin-right` | `underline` |
+| `column-spacing` | `gear` | `pin-top` | `update` |
+| `columns` | `github-logo` | `play` | `upload` |
+| `commit` | `globe` | `plus` | `value` |
+| `component-1` | `globe-2` | `plus-circled` | `value-none` |
+| `component-2` | `grid` | `question-mark` | `vercel-logo` |
+| `component-boolean` | `group` | `question-mark-circled` | `video` |
+| `component-instance` | `half-1` | `quote` | `view-grid` |
+| `component-none` | `half-2` | `radiobutton` | `view-horizontal` |
+| `component-placeholder` | `hamburger-menu` | `reader` | `view-none` |
+| `container` | `hand` | `reload` | `view-vertical` |
+| `cookie` | `heading` | `reset` | `width` |
+| `copy` | `heart` | `resume` | `zoom-in` |
+| `corner-bottom-left` | `heart-filled` | `rocket` | `zoom-out` |
