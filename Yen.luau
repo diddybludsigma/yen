@@ -1,6 +1,6 @@
 -- Yen interface library (single-file build). Generated from the Studio design; edit there, then re-pack.
 local NAME = "Yen"
-local VERSION = "1.4.0"
+local VERSION = "1.4.1"
 local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
@@ -146,6 +146,14 @@ local function connect(signal, fn)
 local c = signal:Connect(fn)
 table.insert(connections, c)
 return c
+end
+local function exactWidth(text, size, face)
+local ok, bounds = pcall(function()
+local params = Instance.new("GetTextBoundsParams")
+params.Text, params.Font, params.Size, params.Width = text, face, size, 2000
+return TextService:GetTextBoundsAsync(params)
+end)
+return ok and bounds.X or nil
 end
 local QUINT, QUAD, LINEAR, BACK = Enum.EasingStyle.Quint, Enum.EasingStyle.Quad, Enum.EasingStyle.Linear, Enum.EasingStyle.Back
 local OUT, IN, INOUT = Enum.EasingDirection.Out, Enum.EasingDirection.In, Enum.EasingDirection.InOut
@@ -1940,8 +1948,24 @@ function Tab:_style(time)
 local b, name = self.Button, self.Window._styleAs or Config.Layout
 local selected = self.Window.Selected == self
 if name == "Topbar" then
-local ok, size = pcall(function() return TextService:GetTextSize(self.Title, 13, Enum.Font.GothamMedium, Vector2.new(1000, 30)) end)
-b.Size = UDim2.fromOffset(math.ceil(ok and size.X or #self.Title * 7) + 52, 30)
+local title, known = self.Title, self._titleWidth
+if known and known.title == title then
+b.Size = UDim2.fromOffset(math.ceil(known.width) + 52, 30)
+else
+local ok, size = pcall(function() return TextService:GetTextSize(title, 13, Enum.Font.GothamMedium, Vector2.new(1000, 30)) end)
+b.Size = UDim2.fromOffset(math.ceil(ok and size.X or #title * 7) + 52, 30)
+if self._measuring ~= title then
+self._measuring = title
+task.spawn(function()
+local w = exactWidth(title, 13, b.Title.FontFace)
+if self._measuring == title then self._measuring = nil end
+if not w or Library.Unloaded or self.Title ~= title then return end
+self._titleWidth = { title = title, width = w }
+if not b.Parent then return end
+if (self.Window._styleAs or Config.Layout) == "Topbar" then b.Size = UDim2.fromOffset(math.ceil(w) + 52, 30) end
+end)
+end
+end
 elseif name == "Compact" then
 b.Size = UDim2.fromOffset(36, 36)
 else
@@ -2421,7 +2445,8 @@ local function placeInfo(el)
 local root = el.Root
 local b, title = root:FindFirstChild("Info"), root:FindFirstChild("Title")
 if not (b and title) then return end
-local w = math.ceil(textWidth(title.Text, title.TextSize, title.FontFace.Weight == Enum.FontWeight.Bold))
+local function put(w)
+w = math.ceil(w)
 if title.TextXAlignment == Enum.TextXAlignment.Center then
 b.Position = UDim2.new(0.5, w / 2 + 4, 0.5, 0)
 elseif title.Size.Y.Scale > 0 then
@@ -2429,6 +2454,15 @@ b.Position = UDim2.new(0, title.Position.X.Offset + w + 4, 0.5, 0)
 else
 b.Position = UDim2.fromOffset(title.Position.X.Offset + w + 4, title.Position.Y.Offset + title.Size.Y.Offset / 2)
 end
+end
+local text, size, face = title.Text, title.TextSize, title.FontFace
+put(textWidth(text, size, face.Weight == Enum.FontWeight.Bold))
+el._infoTurn = (el._infoTurn or 0) + 1
+local turn = el._infoTurn
+task.spawn(function()
+local w = exactWidth(text, size, face)
+if w and el._infoTurn == turn and not Library.Unloaded and b.Parent and title.Text == text then put(w) end
+end)
 end
 local function closeHint()
 local el = Hint.el
