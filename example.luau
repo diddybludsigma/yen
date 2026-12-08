@@ -7,7 +7,19 @@ local Window = Yen:CreateWindow({
 	Title = "Yen",
 	SubTitle = "Interface Suite",
 	ToggleKey = Enum.KeyCode.RightShift,
-	ConfigFolder = "Yen", -- settings, box order, the remembered key and the icon sheet are saved in this folder
+	ConfigFolder = "Yen", -- settings, configs, themes, box order, the remembered key and the icon sheet are saved in this folder
+
+	-- The terms screen comes before everything else. Accept: the script goes on, and the answer is
+	-- remembered for each Roblox account until Version changes. Decline: nothing loads and the script stops here.
+	Terms = {
+		Version = "1",
+		Sections = {
+			{ Title = "1. Using this script", Text = "By pressing Accept you agree to everything written here." },
+			{ Title = "2. Your account", Text = "Whatever happens to your account while you use this script is your own responsibility." },
+		},
+		-- Content = "one block of text instead of Sections", Title, SubTitle, Accept, Decline, Note
+		-- MustScroll = false (Accept works before the end is reached), Remember = false, Declined = function() end
+	},
 
 	KeySystem = {
 		Key = "yen_key", -- the key people must enter (Keys = { "a", "b" } accepts several)
@@ -63,6 +75,14 @@ local Window = Yen:CreateWindow({
 		Perks = { "No key, ever", "Hide the island", "Early access to updates" },
 	},
 
+	-- The player's own page (click the profile card): time used, a calendar of the days, streaks, games,
+	-- busiest hours and most used features. Counted on their machine only.
+	Profile = { Game = "My Game" }, -- the name this game is listed under; leave Profile out to use the place's name
+	-- Profile = false,     -- no profile page and nothing is counted
+
+	-- Configs = { Scope = "Lobby" }, -- configs are kept apart for each game; this names the group yourself
+	-- Configs = false,     -- no Configs box in Settings
+
 	-- Island = false,      -- no island at the top (this also turns the chat off)
 	-- Watermark = false,   -- or a string to show instead of the player name (it can be dragged anywhere; its place is remembered)
 	-- KeybindList = false,
@@ -76,8 +96,11 @@ local Visuals = Window:AddTab({ Title = "Visuals", Icon = "eye-open" })
 local Misc = Window:AddTab({ Title = "Misc" }) -- no icon: shows the letter M
 
 local section = Main:AddSection({ Title = "General", Side = "Left" }) -- Side is optional
-local toggle = section:AddToggle({ Title = "Enabled", Default = false, Flag = "Enabled", Callback = function(on) print("toggle", on) end })
-section:AddSlider({ Title = "Amount", Min = 0, Max = 100, Default = 50, Step = 1, Suffix = "%", Callback = function(v) print("slider", v) end })
+-- Flag names the option: configs save every option that has one (Save = false leaves one out).
+-- Description puts a small (i) next to the title; a click on it shows the words.
+-- A box can have one too: tab:AddSection({ Title = "...", Description = "..." }) or section:SetDescription("...").
+local toggle = section:AddToggle({ Title = "Enabled", Default = false, Flag = "Enabled", Description = "A longer explanation goes here, so the page itself stays short.", Callback = function(on) print("toggle", on) end })
+section:AddSlider({ Title = "Amount", Min = 0, Max = 100, Default = 50, Step = 1, Suffix = "%", Flag = "Amount", Callback = function(v) print("slider", v) end })
 section:AddDropdown({ Title = "Mode", Options = { "One", "Two", "Three" }, Default = "One", Callback = function(v) print("mode", v) end })
 section:AddDropdown({ Title = "Tags", Multi = true, Options = { "A", "B", "C" }, Default = { "A" }, Callback = function(list) print(table.concat(list, ",")) end })
 section:AddInput({ Title = "Name", Placeholder = "Type here", Callback = function(text) print("input", text) end })
@@ -88,6 +111,21 @@ more:AddKeybind({ Title = "Action key", Default = Enum.KeyCode.G, Callback = fun
 more:AddButton({ Title = "Notify", Callback = function()
 	Yen:Notify({ Title = "Hello", Content = "Types: Success, Warning, Error.", Type = "Success", Duration = 4 })
 end })
+-- Several buttons on one line. Style = "Primary" or "Danger" colours one in.
+more:AddButtonRow({
+	{ Title = "Warn", Callback = function()
+		Yen:Alert("Heads up", "This is a warning pop-up.", "Warning") -- Info, Warning, Error, Success, Question
+	end },
+	{ Title = "Ask", Style = "Primary", Callback = function()
+		if Yen:Confirm({ Title = "Are you sure?", Content = "Confirm waits for the answer.", Confirm = "Yes", Cancel = "No" }) then
+			local text = Yen:Prompt({ Title = "Type something", Placeholder = "Anything" }) -- the text, or nil
+			print("prompt", text)
+		end
+	end },
+})
+-- Yen:Popup({ Title, Content, Type, Icon, Buttons = { { Title, Style, Callback } }, Input = { Placeholder },
+--   Checkbox = "Don't show this again", Countdown = 3, Remember = "a-name", Dismiss = true,
+--   Custom = function(frame, popup) end, Closed = function(result, text, checked) end })  -> popup:Wait(), popup:Close()
 more:AddDivider()
 more:AddParagraph({ Title = "About", Content = "Longer text goes here." })
 more:AddLabel("A single line of text.")
@@ -116,11 +154,15 @@ esp:AddColorPicker({ Title = "Box color", Default = Color3.new(1, 1, 1), Callbac
 
 Misc:AddSection({ Title = "Notes" }):AddLabel("Turn on \"Reorder boxes\" (island > sliders button), then drag a box by its header and drop it anywhere.")
 
--- Every element returns an object: :Set(value), :SetTitle(text), :SetVisible(bool), :Destroy(), .Value
+-- Every element returns an object: :Set(value), :SetTitle(text), :SetDescription(text), :SetVisible(bool), :Destroy(), .Value
 toggle:Set(true)
 print(Yen.Flags.Enabled.Value) -- elements created with Flag = "..." are also reachable here
 
 -- Window:SetVisible(bool), Window:Toggle(), Window:SetMinimized(bool), Window:SelectTab(tab), Window:SetWatermark(text)
 -- Window:ShowHome(), Window.Home:AddSection({ Title = "..." }) (your own boxes on the start page), Window:SetPremium(bool)
+-- Window:ShowProfile(), Window.Profile:AddSection({ Title = "..." })
+-- Configs: Yen:SaveConfig(name), :LoadConfig(name), :DeleteConfig(name), :GetConfigs(), :SetAutoLoad(name), :ExportConfig(name), :ImportConfig(code)
+-- Themes:  Yen:AddTheme(name, { Background, Surface, SurfaceAlt, Stroke, Text, SubText, Accent, OnAccent }), :SetTheme(name),
+--          :GetThemes(), :RemoveTheme(name), :ExportTheme(name), :ImportTheme(code)
 -- Window.Chat:SetOpen(bool), Window.Chat:Send(text), Window.Chat:SetIncognito(bool)
 -- Yen:Unload() removes everything

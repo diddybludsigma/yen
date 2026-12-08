@@ -10,3 +10,10 @@ previews/compact-minimize.png
 previews/island-dropping.png
 previews/key-screen.png
 previews/loader-*.png
+
+# local preview settings
+.claude/
+
+# The shop theme is SellAuth's own code plus the shop's settings: not part of this repository.
+sellauth-theme/
+yen-sellauth-theme.zip

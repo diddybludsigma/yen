@@ -1,7 +1,7 @@
 -- Yen interface library (source).
 -- The design lives in StarterGui.Yen. The build step swaps the EMBED and ICONS lines for the packed GUI tree and icon data.
 local NAME = "Yen"
-local VERSION = "1.3.2"
+local VERSION = "1.4.0"
 
 local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
@@ -54,6 +54,79 @@ function Store.write(file, data)
 		if env.makefolder and env.isfolder and not env.isfolder(Store.Folder) then env.makefolder(Store.Folder) end
 		env.writefile(Store.Folder .. "/" .. file, data)
 	end))
+end
+
+function Store.load(file)
+	local raw = Store.read(file)
+	if not raw then return nil end
+	local ok, data = pcall(function() return HttpService:JSONDecode(raw) end)
+	return ok and typeof(data) == "table" and data or nil
+end
+function Store.save(file, data)
+	local ok, raw = pcall(function() return HttpService:JSONEncode(data) end)
+	return ok and Store.write(file, raw) or false
+end
+
+---------------------------------------------------------------------- usage
+-- How long, on which days and in which games the interface has been open, for the profile page.
+-- Kept in the config folder, one file per Roblox account. Nothing is sent anywhere.
+local Usage = { Data = nil, Game = nil, Began = os.clock(), Quiet = false }
+do
+	local file, last, carry, dirty = nil, os.clock(), 0, false
+	function Usage.day(t) return os.date("%Y-%m-%d", t) end
+	function Usage.tick()
+		local d = Usage.Data
+		if not d then return end
+		local now = os.clock()
+		carry += math.clamp(now - last, 0, 60) -- a client that froze for minutes was not being used
+		last = now
+		local whole = math.floor(carry)
+		if whole < 1 then return end
+		carry -= whole
+		local t = os.time()
+		local day, hour = Usage.day(t), tonumber(os.date("%H", t)) + 1
+		d.total += whole
+		d.days[day] = (tonumber(d.days[day]) or 0) + whole
+		d.hours[hour] += whole
+		if Usage.Game then d.games[Usage.Game] = (tonumber(d.games[Usage.Game]) or 0) + whole end
+		dirty = true
+	end
+	function Usage.save()
+		if Usage.Data and dirty then
+			dirty = false
+			Store.save(file, Usage.Data)
+		end
+	end
+	function Usage.feature(name)
+		local d = Usage.Data
+		if not d or Usage.Quiet or typeof(name) ~= "string" or name == "" then return end
+		d.features[name] = (tonumber(d.features[name]) or 0) + 1
+		dirty = true
+	end
+	function Usage.start(gameName)
+		if Usage.Data then return end
+		file = "stats_" .. tostring(LocalPlayer.UserId) .. ".json"
+		local d = Store.load(file) or {}
+		d.first = tonumber(d.first) or os.time()
+		d.sessions = (tonumber(d.sessions) or 0) + 1
+		d.total = tonumber(d.total) or 0
+		for _, k in { "days", "games", "features", "hours" } do
+			if typeof(d[k]) ~= "table" then d[k] = {} end
+		end
+		for h = 1, 24 do d.hours[h] = tonumber(d.hours[h]) or 0 end
+		Usage.Data, Usage.Game = d, gameName
+		last, dirty = os.clock(), true
+		task.spawn(function()
+			local n = 0
+			while true do
+				task.wait(10)
+				if Library.Unloaded then return end
+				Usage.tick()
+				n += 1
+				if n % 3 == 0 then Usage.save() end
+			end
+		end)
+	end
 end
 
 ---------------------------------------------------------------------- helpers
@@ -389,7 +462,40 @@ local TOKEN_PROPS = { Bg = "BackgroundColor3", Fg = "TextColor3", Img = "ImageCo
 local Config = {
 	Layout = "Sidebar", Palette = "Midnight", Accent = "Violet", Corners = "Soft", Scale = "Default", SetupDone = false,
 	Reorder = false, SmallMinimize = false, KeybindList = true, Watermark = true, Island = true, Order = {}, Pos = {},
+	Theme = "", -- the name of a theme somebody made; while it is set it stands in for the palette and the accent
 }
+-- Themes people make: all eight colours under one name, kept in themes.json and passed around as a code.
+local THEME_KEYS = { "Background", "Surface", "SurfaceAlt", "Stroke", "Text", "SubText", "Accent", "OnAccent" }
+local CUSTOM = {} -- name -> { Background = "0E0F14", ... }
+local draft -- colours being tried out in the theme maker (Color3 by key); shown instead of the saved pick
+local function cleanTheme(colors)
+	if typeof(colors) ~= "table" then return nil end
+	local out = {}
+	for _, key in THEME_KEYS do
+		local c = colors[key]
+		if typeof(c) == "Color3" then c = c:ToHex() end
+		if typeof(c) ~= "string" then return nil end
+		c = string.upper((string.gsub(c, "^#", "")))
+		if not string.match(c, "^%x%x%x%x%x%x$") then return nil end
+		out[key] = c
+	end
+	return out
+end
+local function themeName(name)
+	if typeof(name) ~= "string" then return nil end
+	name = string.sub((string.gsub((string.gsub(name, "[^%w _%-]", "")), "^%s*(.-)%s*$", "%1")), 1, 24)
+	return name ~= "" and name or nil
+end
+local function saveThemes()
+	local out = {}
+	for name, colors in CUSTOM do
+		if not colors.Temp then
+			out[name] = {}
+			for _, key in THEME_KEYS do out[name][key] = colors[key] end
+		end
+	end
+	Store.save("themes.json", out)
+end
 local VALID = { Layout = LAYOUTS, Palette = PALETTES, Accent = ACCENTS, Corners = CORNERS, Scale = SCALES }
 local FLAGS = { SetupDone = true, Reorder = true, SmallMinimize = true, KeybindList = true, Watermark = true, Island = true }
 
@@ -403,9 +509,17 @@ local function loadConfig()
 			Config[key] = value == true
 		elseif key == "Order" or key == "Pos" then
 			if typeof(value) == "table" then Config[key] = value end
+		elseif key == "Theme" then
+			if typeof(value) == "string" then Config.Theme = value end
 		elseif VALID[key] and VALID[key][value] then
 			Config[key] = value
 		end
+	end
+end
+local function loadThemes()
+	for name, colors in Store.load("themes.json") or {} do
+		local clean, as = cleanTheme(colors), themeName(name)
+		if clean and as and not CUSTOM[as] then CUSTOM[as] = clean end
 	end
 end
 local function saveConfig()
@@ -413,9 +527,16 @@ local function saveConfig()
 end
 
 local function computeTheme()
-	for k, v in PALETTES[Config.Palette] or PALETTES.Midnight do Theme[k] = Color3.fromHex(v) end
-	local a = ACCENTS[Config.Accent] or ACCENTS.Violet
-	Theme.Accent, Theme.OnAccent = Color3.fromHex(a[1]), Color3.fromHex(a[2])
+	local custom = Config.Theme ~= "" and CUSTOM[Config.Theme] or nil
+	if draft then
+		for _, k in THEME_KEYS do Theme[k] = draft[k] end
+	elseif custom then
+		for _, k in THEME_KEYS do Theme[k] = Color3.fromHex(custom[k]) end
+	else
+		for k, v in PALETTES[Config.Palette] or PALETTES.Midnight do Theme[k] = Color3.fromHex(v) end
+		local a = ACCENTS[Config.Accent] or ACCENTS.Violet
+		Theme.Accent, Theme.OnAccent = Color3.fromHex(a[1]), Color3.fromHex(a[2])
+	end
 	for k, v in STATUS do Theme[k] = Color3.fromHex(v) end
 end
 
@@ -497,13 +618,15 @@ local function init()
 		if d:GetAttribute("Sample") then d:Destroy() end
 	end
 	Gui.Enabled = true
-	for name, z in { Window = 1, Keybinds = 2, Chat = 3, Watermark = 4, Island = 6, KeySystem = 10, Loader = 10, Welcome = 10, Templates = 0 } do
+	for name, z in { Window = 1, Keybinds = 2, Chat = 3, Watermark = 4, Island = 6, Hint = 8, KeySystem = 10, Loader = 10, Welcome = 10, Terms = 10, Popup = 20, Templates = 0 } do
 		Gui[name].Visible = false
 		Gui[name].ZIndex = z
 	end
 	Gui.Notifications.ZIndex = 50
 	Gui.Notifications:FindFirstChildOfClass("UIListLayout").Padding = UDim.new(0, 0) -- each card carries its own gap
 	Gui.KeySystem.Backdrop.Active, Gui.Loader.Backdrop.Active, Gui.Welcome.Backdrop.Active = true, true, true
+	Gui.Terms.Backdrop.Active, Gui.Popup.Backdrop.Active = true, true
+	Gui.Popup.Backdrop.BackgroundTransparency = 1
 	Icons.load()
 	Icons.apply(Gui)
 	applyTheme(false)
@@ -742,6 +865,422 @@ local function runKeySystem(o)
 	return result
 end
 
+---------------------------------------------------------------------- pop-ups
+-- A card in the middle of the screen that waits for an answer. One shows at a time; more wait their turn.
+local POPUP_KINDS = {
+	Info = { "Accent", "info-circled" }, Warning = { "Warning", "exclamation-triangle" }, Error = { "Danger", "cross-circled" },
+	Success = { "Success", "check-circled" }, Question = { "Accent", "question-mark-circled" },
+}
+local popupQueue, popupOpen, popupWired = {}, nil, false
+local function nextPopup()
+	if popupOpen or Library.Unloaded then return end
+	local root = Gui.Popup
+	local p = table.remove(popupQueue, 1)
+	if not p then
+		tween(root.Backdrop, 0.25, { BackgroundTransparency = 1 })
+		task.delay(0.26, function()
+			if not popupOpen and not Library.Unloaded then root.Visible = false end
+		end)
+		return
+	end
+	popupOpen = p
+	p._show()
+end
+
+-- Title, Content, Type ("Info", "Warning", "Error", "Success", "Question"), Icon, Width,
+-- Buttons = { { Title, Style = "Primary" | "Danger", Callback }, ... } (one OK button when left out),
+-- Input = { Placeholder, Default, Numeric } for a text field, Checkbox = "words" for a tick box,
+-- Remember = "name" to add "Don't show this again" (ticked, the same answer is given next time without
+-- asking), Countdown = seconds before the coloured buttons can be pressed, Dismiss = true to let a click
+-- outside close it, Custom = function(frame) to put anything else on the card, Closed = function(...).
+-- Returns the pop-up: :Close(), and :Wait() which yields and returns the pressed button's title, the
+-- text of the field and whether the box was ticked. Callbacks get the text and the tick.
+function Library:Popup(o)
+	if typeof(o) == "string" then o = { Content = o } end
+	o = o or {}
+	init()
+	local self = { Closed = false, Result = nil, Text = nil, Checked = false }
+	local done = Instance.new("BindableEvent")
+	local list, styled = {}, false
+	for _, b in (typeof(o.Buttons) == "table" and o.Buttons or {}) do
+		if typeof(b) == "string" then b = { Title = b } end
+		if typeof(b) == "table" then
+			b = table.clone(b)
+			b.Title = tostring(b.Title or "OK")
+			if b.Style then styled = true end
+			table.insert(list, b)
+		end
+	end
+	if #list == 0 then list = { { Title = "OK" } } end
+	if not styled then list[#list].Style = "Primary" end
+	local remember = typeof(o.Remember) == "string" and o.Remember ~= "" and o.Remember or nil
+	self._dismiss = o.Dismiss == true or (o.Dismiss == nil and o.Buttons == nil)
+	local holder, fade, shown
+
+	local function finish(button)
+		if self.Closed then return end
+		self.Closed = true
+		self.Result = button and button.Title or nil
+		if button and remember and self.Checked then
+			local saved = Store.load("popups.json") or {}
+			saved[remember] = button.Title
+			Store.save("popups.json", saved)
+		end
+		if holder then
+			local function gone()
+				holder:Destroy()
+				if popupOpen == self then popupOpen = nil end
+				if not Library.Unloaded then nextPopup() end
+			end
+			if shown then
+				local s = holder.Scale
+				tween(s, 0.18, { Scale = s.Scale * 0.95 }, QUAD, IN)
+				fade.set(0, 0.16)
+				task.delay(0.19, gone)
+			else
+				gone()
+			end
+		else
+			local i = table.find(popupQueue, self)
+			if i then table.remove(popupQueue, i) end
+		end
+		if button then fire(button.Callback, self.Text, self.Checked) end
+		fire(o.Closed, self.Result, self.Text, self.Checked)
+		done:Fire()
+	end
+	function self:Close() finish(nil) end
+	function self:Wait()
+		if not self.Closed then done.Event:Wait() end
+		return self.Result, self.Text, self.Checked
+	end
+
+	-- an answer that was ticked "don't show this again" is given straight away
+	if remember then
+		local saved = Store.load("popups.json")
+		local was = saved and saved[remember]
+		for _, b in list do
+			if was ~= nil and b.Title == was then
+				self.Closed, self.Result, self.Checked = true, was, true
+				fire(b.Callback, nil, true)
+				fire(o.Closed, was, nil, true)
+				return self
+			end
+		end
+	end
+
+	function self._show()
+		local root = Gui.Popup
+		if not popupWired then
+			popupWired = true
+			connect(root.Backdrop.InputBegan, function(input)
+				if isPress(input) and popupOpen and popupOpen._dismiss then popupOpen:Close() end
+			end)
+		end
+		holder = Gui.Templates.Popup:Clone()
+		holder.Name = "Holder"
+		local card = holder.Card
+		card.Active = true
+		local kind = POPUP_KINDS[o.Type] or POPUP_KINDS.Info
+		local icon, head = card.Head.Icon, card.Head.Title
+		setToken(icon, "Img", kind[1])
+		if not ((typeof(o.Icon) == "string" and Icons.set(icon, o.Icon)) or Icons.set(icon, kind[2])) then
+			icon.Visible = false
+			head.Position, head.Size = UDim2.new(), UDim2.fromScale(1, 1)
+		end
+		head.Text = tostring(o.Title or NAME)
+		card.Content.Text = tostring(o.Content or "")
+		card.Content.RichText = o.RichText == true
+		card.Content.Visible = card.Content.Text ~= ""
+		local width = math.clamp(tonumber(o.Width) or 380, 260, 640)
+
+		if typeof(o.Custom) == "function" then
+			local slot = Instance.new("Frame")
+			slot.Name = "Custom"
+			slot.BackgroundTransparency = 1
+			slot.Size = UDim2.new(1, 0, 0, 0)
+			slot.AutomaticSize = Enum.AutomaticSize.Y
+			slot.LayoutOrder = 3
+			card.Input.LayoutOrder, card.Check.LayoutOrder, card.Buttons.LayoutOrder = 4, 5, 6
+			slot.Parent = card
+			local ok, err = pcall(o.Custom, slot, self)
+			if not ok then warn("[" .. NAME .. "] pop-up Custom error: " .. tostring(err)) end
+		end
+
+		local input = (typeof(o.Input) == "table" and o.Input) or (o.Input == true and {}) or nil
+		local field = card.Input.Field
+		if input then
+			card.Input.Visible = true
+			field.Text = tostring(input.Default or "")
+			field.PlaceholderText = input.Placeholder or "Type here"
+			self.Text = field.Text
+			local stroke = card.Input:FindFirstChildOfClass("UIStroke")
+			connect(field.Focused, function() setToken(stroke, "Col", "Accent", 0.15) end)
+			connect(field:GetPropertyChangedSignal("Text"), function()
+				if input.Numeric then
+					local clean = string.gsub(field.Text, "[^%d%.%-]", "")
+					if clean ~= field.Text then field.Text = clean; return end
+				end
+				self.Text = field.Text
+			end)
+		end
+
+		if remember or o.Checkbox then
+			local check = card.Check
+			check.Visible = true
+			if typeof(o.Checkbox) == "string" then check.Label.Text = o.Checkbox end
+			if typeof(o.Checkbox) == "table" then
+				check.Label.Text = tostring(o.Checkbox.Title or check.Label.Text)
+				self.Checked = o.Checkbox.Default == true
+			end
+			local function render(time)
+				setToken(check.Box, "Bg", self.Checked and "Accent" or "SurfaceAlt", time)
+				setToken(check.Box:FindFirstChildOfClass("UIStroke"), "Col", self.Checked and "Accent" or "Stroke", time)
+				check.Box.Check.Visible = self.Checked
+			end
+			render(0)
+			connect(check.MouseButton1Click, function()
+				self.Checked = not self.Checked
+				render(0.15)
+			end)
+		end
+
+		local n, gap, locked, main = #list, 8, {}, nil
+		local wait = math.max(tonumber(o.Countdown) or 0, 0)
+		for i, b in list do
+			local btn = Gui.Templates.Button:Clone()
+			btn.Name = b.Title
+			btn.Title.Text = b.Title
+			btn.Position = UDim2.new((i - 1) / n, (i - 1) * gap / n, 0, 0)
+			btn.Size = UDim2.new(1 / n, -gap * (n - 1) / n, 1, 0)
+			local token = (b.Style == "Primary" and "Accent") or (b.Style == "Danger" and "Danger") or nil
+			if token then
+				setToken(btn, "Bg", token)
+				setToken(btn:FindFirstChildOfClass("UIStroke"), "Col", token)
+				if token == "Accent" then
+					setToken(btn.Title, "Fg", "OnAccent")
+				else
+					btn.Title:SetAttribute("Fg", nil)
+					btn.Title.TextColor3 = Color3.new(1, 1, 1)
+				end
+				main = main or b
+				if wait > 0 then
+					b._locked = true
+					btn.BackgroundTransparency = 0.6
+					table.insert(locked, { b, btn })
+				end
+				connect(btn.MouseEnter, function() if not b._locked then tween(btn, 0.12, { BackgroundTransparency = 0.15 }) end end)
+				connect(btn.MouseLeave, function() if not b._locked then tween(btn, 0.2, { BackgroundTransparency = 0 }) end end)
+			else
+				hoverToken(btn, btn, "Bg", "SurfaceAlt", "Stroke")
+			end
+			btn.Parent = card.Buttons
+			connect(btn.MouseButton1Click, function()
+				if not b._locked then finish(b) end
+			end)
+		end
+		if input then
+			connect(field.FocusLost, function(enter)
+				setToken(card.Input:FindFirstChildOfClass("UIStroke"), "Col", "Stroke", 0.15)
+				if enter and main and not main._locked then finish(main) end
+			end)
+		end
+
+		local scale = Instance.new("UIScale")
+		scale.Name = "Scale"
+		scale.Parent = holder
+		holder.Size = UDim2.fromOffset(width, 2000)
+		holder.Visible = false
+		holder.Parent = root
+		root.Visible = true
+		task.spawn(function()
+			RunService.RenderStepped:Wait() -- the card needs a frame to size itself around its text
+			if self.Closed or Library.Unloaded then return end
+			local height = card.AbsoluteSize.Y
+			holder.Size = UDim2.fromOffset(width, height)
+			local fit = fitScale(width, height)
+			fade = fader(holder)
+			fade.set(0, 0)
+			holder.Visible = true
+			shown = true
+			fade.set(1, 0.18)
+			tween(root.Backdrop, 0.3, { BackgroundTransparency = 0.45 })
+			scale.Scale = fit * 0.92
+			tween(scale, 0.4, { Scale = fit }, BACK)
+			if input and input.Focus ~= false then field:CaptureFocus() end
+			for t = wait, 1, -1 do
+				for _, pair in locked do pair[2].Title.Text = pair[1].Title .. " (" .. t .. ")" end
+				task.wait(1)
+				if self.Closed or Library.Unloaded then return end
+			end
+			for _, pair in locked do
+				pair[1]._locked = nil
+				pair[2].Title.Text = pair[1].Title
+				tween(pair[2], 0.2, { BackgroundTransparency = 0 })
+			end
+		end)
+	end
+
+	table.insert(popupQueue, self)
+	nextPopup()
+	return self
+end
+
+-- Three common pop-ups. Each one waits for the answer, so call them from a callback or a task.
+function Library:Alert(title, content, kind)
+	self:Popup({ Title = title, Content = content, Type = kind, Dismiss = true, Buttons = { { Title = "OK" } } }):Wait()
+end
+-- Returns true when the confirm button was pressed. Danger = true makes it a red one on a warning.
+function Library:Confirm(o)
+	if typeof(o) == "string" then o = { Content = o } end
+	o = o or {}
+	local yes = o.Confirm or "Confirm"
+	local result = self:Popup({
+		Title = o.Title or "Are you sure?", Content = o.Content, Type = o.Type or (o.Danger and "Warning" or "Question"), Icon = o.Icon,
+		Buttons = { { Title = o.Cancel or "Cancel" }, { Title = yes, Style = o.Danger and "Danger" or "Primary" } },
+		Countdown = o.Countdown, Remember = o.Remember, Checkbox = o.Checkbox, Width = o.Width,
+	}):Wait()
+	return result == yes
+end
+-- Returns the text that was typed, or nil when it was cancelled.
+function Library:Prompt(o)
+	if typeof(o) == "string" then o = { Title = o } end
+	o = o or {}
+	local yes = o.Confirm or "OK"
+	local result, typed = self:Popup({
+		Title = o.Title or "Enter a value", Content = o.Content, Type = o.Type or "Question", Icon = o.Icon, Width = o.Width,
+		Input = { Placeholder = o.Placeholder, Default = o.Default, Numeric = o.Numeric },
+		Buttons = { { Title = o.Cancel or "Cancel" }, { Title = yes, Style = "Primary" } },
+	}):Wait()
+	return result == yes and typed or nil
+end
+
+---------------------------------------------------------------------- terms of service
+-- Shown before anything else. Accepting is remembered for each Roblox account until Version changes;
+-- declining loads nothing. Title, SubTitle, Version, Sections = { { Title, Text }, ... } or Content,
+-- Accept, Decline, Note, MustScroll (the end has to be reached before Accept works; on by default),
+-- Remember.
+local TERMS_W, TERMS_H = 460, 520
+local function runTerms(o)
+	local version = tostring(o.Version or "1")
+	local uid = tostring(LocalPlayer.UserId)
+	local keep = o.Remember ~= false
+	local saved = keep and Store.load("terms.json") or nil
+	if saved and saved.version == version and typeof(saved.accepted) == "table" and saved.accepted[uid] then return true end
+
+	local root = Gui.Terms
+	local card = root.Holder.Card
+	local body, footer = card.Body, card.Footer
+	local accept, decline, note = footer.Accept, footer.Decline, footer.Note
+	local done = Instance.new("BindableEvent")
+	local result, ready, finished = false, true, false
+
+	card.Head.Title.Text = tostring(o.Title or "Terms of Service")
+	card.Head.SubTitle.Text = tostring(o.SubTitle or "Read this before you continue")
+	accept.Text, decline.Text = tostring(o.Accept or "Accept"), tostring(o.Decline or "Decline")
+	for _, c in body:GetChildren() do
+		if c:IsA("Frame") then c:Destroy() end
+	end
+	local guess = 28 -- how tall the words will be, to give a short text a shorter card
+	for i, s in (typeof(o.Sections) == "table" and o.Sections or { { Text = o.Content or "" } }) do
+		if typeof(s) ~= "table" then s = { Text = tostring(s) } end
+		local row = Gui.Templates.TermsSection:Clone()
+		row.LayoutOrder = i
+		row.Title.Text = tostring(s.Title or "")
+		row.Title.Visible = row.Title.Text ~= ""
+		row.Text.Text = tostring(s.Text or s.Content or "")
+		row.Parent = body
+		local ok, size = pcall(function() return TextService:GetTextSize(row.Text.Text, 12, Enum.Font.Gotham, Vector2.new(TERMS_W - 88, 100000)) end)
+		guess += (i > 1 and 14 or 0) + (row.Title.Visible and 21 or 0) + (ok and size.Y * 1.25 - 3 or 100000)
+	end
+	local full = TERMS_H - 160
+	local short = guess + 2 <= full
+	local height = short and TERMS_H - full + math.max(math.ceil(guess), 48) or TERMS_H
+	root.Holder.Size = UDim2.fromOffset(TERMS_W, height)
+	body.CanvasPosition = Vector2.zero
+	-- the scrolling height is worked out by hand: the automatic one goes wrong when the card is scaled down
+	local layout = body:FindFirstChildOfClass("UIListLayout")
+	local function shrink()
+		local s = root.Holder:FindFirstChild("Scale")
+		return math.max(s and s.Scale or 1, 0.01)
+	end
+	local function canvas()
+		if layout.AbsoluteContentSize.Y <= 0 then return end -- not laid out yet
+		local words = layout.AbsoluteContentSize.Y / shrink() + 28
+		if short and words > full + 2 then short = false end -- longer than it was guessed to be: it scrolls after all
+		body.CanvasSize = UDim2.fromOffset(0, short and 0 or words)
+		if not short then return end
+		local exact = TERMS_H - full + math.max(math.ceil(words), 48) -- the real height of the words settles the card's
+		if math.abs(exact - height) > 2 then
+			height = exact
+			tween(root.Holder, 0.2, { Size = UDim2.fromOffset(TERMS_W, exact) })
+		end
+	end
+	body.AutomaticCanvasSize = Enum.AutomaticSize.None
+	connect(layout:GetPropertyChangedSignal("AbsoluteContentSize"), canvas)
+	local idle = tostring(o.Note or ("Version " .. version))
+	local function setReady(v, time)
+		if ready == v then return end
+		ready = v
+		tween(accept, time, { BackgroundTransparency = v and 0 or 0.65, TextTransparency = v and 0 or 0.5 })
+		note.Text = v and idle or "Scroll to the end to accept"
+	end
+	local function check()
+		if layout.AbsoluteContentSize.Y <= 0 or body.AbsoluteWindowSize.Y <= 0 then return end -- not laid out yet
+		local room = body.CanvasSize.Y.Offset - body.AbsoluteWindowSize.Y / shrink()
+		if room <= 4 or body.CanvasPosition.Y >= room - 8 then setReady(true, 0.2) end
+	end
+	if o.MustScroll ~= false and not short then
+		setReady(false, 0)
+		connect(body:GetPropertyChangedSignal("CanvasPosition"), check)
+	else
+		note.Text = idle
+	end
+	connect(accept.MouseButton1Click, function()
+		if finished then return end
+		if not ready then
+			setToken(note, "Fg", "Warning")
+			setToken(note, "Fg", "SubText", 0.9)
+			return
+		end
+		finished = true
+		if keep then
+			local file = Store.load("terms.json") or {}
+			if file.version ~= version or typeof(file.accepted) ~= "table" then file = { version = version, accepted = {} } end
+			file.accepted[uid] = os.time()
+			Store.save("terms.json", file)
+		end
+		result = true
+		done:Fire()
+	end)
+	connect(decline.MouseButton1Click, function()
+		if finished then return end
+		finished = true
+		done:Fire()
+	end)
+	connect(accept.MouseEnter, function() if ready then tween(accept, 0.12, { BackgroundTransparency = 0.12 }) end end)
+	connect(accept.MouseLeave, function() if ready then tween(accept, 0.2, { BackgroundTransparency = 0 }) end end)
+	hoverToken(decline, decline, "Bg", "SurfaceAlt", "Stroke")
+	popIn(root, TERMS_W, height)
+	task.spawn(function()
+		for _ = 1, 3 do RunService.RenderStepped:Wait() end
+		if finished or Library.Unloaded then return end
+		canvas()
+		if short then return end
+		if o.MustScroll ~= false then check() end -- words that fit without scrolling can be accepted at once
+	end)
+	done.Event:Wait()
+	popOut(root)
+	return result
+end
+-- The terms screen on its own, for a script that wants it before anything else is set up.
+-- Returns true when they were accepted. ConfigFolder says where the answer is kept.
+function Library:Terms(o)
+	o = o or {}
+	if o.ConfigFolder then Store.Folder = o.ConfigFolder end
+	init()
+	return runTerms(o)
+end
+
 ---------------------------------------------------------------------- loader
 -- A short staged loading screen shown after the key screen. Each step can just take time,
 -- or run real work: Run may yield, and returning false (plus an optional message) stops the load.
@@ -887,11 +1426,81 @@ local function applySetting(key, value, animate)
 	if not (VALID[key] and VALID[key][value]) then return end
 	Config[key] = value
 	if key == "Palette" or key == "Accent" then
+		-- picking a built-in look leaves a made theme
+		draft = nil
+		if Config.Theme ~= "" then
+			Config.Theme = ""
+			for _, hook in settingHooks do hook("Theme", "", animate) end
+		end
 		applyTheme(animate)
 	elseif key == "Corners" then
 		applyCorners(animate)
 	end
 	for _, hook in settingHooks do hook(key, value, animate) end
+end
+
+---------------------------------------------------------------------- themes
+local function setTheme(name, animate)
+	draft = nil
+	Config.Theme = (name and CUSTOM[name]) and name or ""
+	if Gui then applyTheme(animate) end
+	for _, hook in settingHooks do hook("Theme", Config.Theme, animate) end
+end
+-- The names of the themes that have been made or added, in order.
+function Library:GetThemes()
+	local names = {}
+	for name in CUSTOM do table.insert(names, name) end
+	table.sort(names, function(a, b) return string.lower(a) < string.lower(b) end)
+	return names
+end
+function Library:GetTheme()
+	return Config.Theme ~= "" and Config.Theme or nil
+end
+-- colors: Background, Surface, SurfaceAlt, Stroke, Text, SubText, Accent and OnAccent, each a Color3 or
+-- a hex string. Returns the name it was stored under. keep = false leaves it out of the saved file,
+-- for a theme a script brings along itself.
+function Library:AddTheme(name, colors, keep)
+	local as, clean = themeName(name), cleanTheme(colors)
+	if not as or not clean then return nil end
+	if keep == false then clean.Temp = true end
+	CUSTOM[as] = clean
+	if keep ~= false then saveThemes() end
+	if Config.Theme == as and Gui and not draft then applyTheme(true) end
+	for _, hook in settingHooks do hook("Themes") end
+	return as
+end
+function Library:RemoveTheme(name)
+	if not CUSTOM[name] then return false end
+	CUSTOM[name] = nil
+	saveThemes()
+	if Config.Theme == name then
+		setTheme(nil, true)
+		saveConfig()
+	end
+	for _, hook in settingHooks do hook("Themes") end
+	return true
+end
+-- Switches to a made theme; nil goes back to the palette and accent picked in Settings.
+function Library:SetTheme(name)
+	setTheme(name, true)
+	saveConfig()
+end
+-- A theme as one line of text that can be sent to somebody else, and the way back in.
+function Library:ExportTheme(name)
+	local colors = CUSTOM[name]
+	if not colors then return nil end
+	local parts = {}
+	for i, key in THEME_KEYS do parts[i] = colors[key] end
+	return "YEN-THEME:" .. name .. ":" .. table.concat(parts, "-")
+end
+function Library:ImportTheme(code)
+	if typeof(code) ~= "string" then return nil end
+	local name, hexes = string.match((string.gsub(code, "^%s*(.-)%s*$", "%1")), "^YEN%-THEME:(.-):([%x%-]+)$")
+	if not name then return nil end
+	local parts, colors = string.split(hexes, "-"), {}
+	if #parts ~= #THEME_KEYS then return nil end
+	for i, key in THEME_KEYS do colors[key] = parts[i] end
+	return self:AddTheme(name, colors)
 end
 
 ---------------------------------------------------------------------- welcome wizard
@@ -1550,6 +2159,7 @@ function Tab:AddSection(o)
 		drag.carry.move(pos)
 	end)
 	if not self.IsHome then self:_applyOrder() end
+	if o.Description then section:SetDescription(o.Description) end
 	return section
 end
 
@@ -1797,17 +2407,370 @@ function Tab:_applyOrder()
 end
 
 ---------------------------------------------------------------------- elements
+-- Every option that was given a Flag can be saved under a name and brought back later. The configs of
+-- one game are kept together in one file, configs_<scope>.json; the scope is the game unless the script
+-- names another (Configs = { Scope = "..." }). An option made with Save = false is left out.
+local Configs = { Scope = nil, Data = { configs = {}, auto = nil, autosave = false }, Pending = nil, Active = nil, Loading = false, Hooks = {} }
+do
+	local SAVED = { Toggle = true, Slider = true, Dropdown = true, Input = true, Keybind = true, ColorPicker = true }
+	local saveTurn = 0
+	local function file() return "configs_" .. Configs.Scope .. ".json" end
+	local function changed()
+		for _, hook in Configs.Hooks do hook() end
+	end
+	local function plain(v)
+		local t = typeof(v)
+		return t == "string" or t == "number" or t == "boolean"
+	end
+	local function pack(el)
+		local v = el.Value
+		if el.Kind == "Keybind" then return { Key = v and v.Name or "" } end
+		if el.Kind == "ColorPicker" then return typeof(v) == "Color3" and { Color = v:ToHex() } or nil end
+		if plain(v) then return v end
+		if typeof(v) == "table" then
+			local list = {}
+			for _, item in v do
+				if plain(item) then table.insert(list, item) end
+			end
+			return { List = list }
+		end
+		return nil
+	end
+	local function put(el, v)
+		local kind = el.Kind
+		if kind == "Toggle" then
+			if typeof(v) == "boolean" then el:Set(v) end
+		elseif kind == "Slider" then
+			if typeof(v) == "number" then el:Set(v) end
+		elseif kind == "Input" then
+			if typeof(v) == "string" and v ~= el.Value then el:Set(v) end
+		elseif kind == "Keybind" then
+			if typeof(v) == "table" and typeof(v.Key) == "string" then
+				local ok, key = pcall(function() return Enum.KeyCode[v.Key] end)
+				key = v.Key ~= "" and ok and key or nil
+				if key ~= el.Value then el:Set(key) end
+			end
+		elseif kind == "ColorPicker" then
+			if typeof(v) == "table" and typeof(v.Color) == "string" then
+				local ok, c = pcall(Color3.fromHex, v.Color)
+				if ok and c and c:ToHex() ~= el.Value:ToHex() then el:Set(c) end
+			end
+		elseif kind == "Dropdown" then
+			if typeof(v) == "table" then
+				if typeof(v.List) == "table" then
+					local list = {}
+					for _, item in v.List do
+						if el:HasOption(item) then table.insert(list, item) end
+					end
+					el:Set(list)
+				end
+			elseif v ~= el.Value and el:HasOption(v) then
+				el:Set(v)
+			end
+		end
+	end
+	local function quietly(fn, ...)
+		local wasQuiet, wasLoading = Usage.Quiet, Configs.Loading
+		Usage.Quiet, Configs.Loading = true, true
+		local ok, err = pcall(fn, ...)
+		Usage.Quiet, Configs.Loading = wasQuiet, wasLoading
+		if not ok then warn("[" .. NAME .. "] config value skipped: " .. tostring(err)) end
+	end
+
+	function Configs.names()
+		local names = {}
+		for name in Configs.Data.configs do table.insert(names, name) end
+		table.sort(names, function(a, b) return string.lower(a) < string.lower(b) end)
+		return names
+	end
+	function Configs.write()
+		if Configs.Scope then Store.save(file(), Configs.Data) end
+	end
+	function Configs.snapshot()
+		local out = {}
+		for flag, el in Library.Flags do
+			if el._saved then
+				local v = pack(el)
+				if v ~= nil then out[flag] = v end
+			end
+		end
+		return out
+	end
+	function Configs.apply(values)
+		for flag, v in values do
+			local el = Library.Flags[flag]
+			if el and el._saved and el.Set and el.Root.Parent then quietly(put, el, v) end
+		end
+	end
+	-- An option with a flag joins in as it is made.
+	function Configs.adopt(el, o)
+		if o.Save == false or not SAVED[el.Kind] then return end
+		el._saved = true
+		-- every change the player makes comes through the option's callback
+		local key = el.Kind == "Keybind" and "Changed" or "Callback"
+		local inner = o[key]
+		o[key] = function(...)
+			if el.Kind == "Toggle" and (...) == true then Usage.feature(el.Title) end
+			Configs.touched()
+			if typeof(inner) == "function" then return inner(...) end
+			return nil
+		end
+		-- the config that is loaded (the one picked to load on start, say) also reaches options made after it
+		task.defer(function()
+			local pending = Configs.Pending
+			if pending and pending[el.Flag] ~= nil and el.Set and el.Root.Parent and not Library.Unloaded then
+				quietly(put, el, pending[el.Flag])
+			end
+		end)
+	end
+	function Configs.touched()
+		if Configs.Loading or not Configs.Data.autosave or not Configs.Active then return end
+		saveTurn += 1
+		local turn = saveTurn
+		task.delay(1, function()
+			if saveTurn == turn and not Library.Unloaded and Configs.Active then Configs.save(Configs.Active, true) end
+		end)
+	end
+	function Configs.save(name, quiet)
+		Configs.Data.configs[name] = Configs.snapshot()
+		Configs.Pending, Configs.Active = Configs.Data.configs[name], name
+		Configs.write()
+		if not quiet then changed() end
+	end
+	function Configs.load(name)
+		local values = Configs.Data.configs[name]
+		if typeof(values) ~= "table" then return false end
+		Configs.Pending, Configs.Active = values, name
+		Configs.apply(values)
+		changed()
+		return true
+	end
+	function Configs.delete(name)
+		if Configs.Data.configs[name] == nil then return false end
+		Configs.Data.configs[name] = nil
+		if Configs.Data.auto == name then Configs.Data.auto = nil end
+		if Configs.Active == name then Configs.Active, Configs.Pending = nil, nil end
+		Configs.write()
+		changed()
+		return true
+	end
+	function Configs.init(scope)
+		scope = string.gsub(tostring(scope or game.GameId), "[^%w_%-]", "")
+		Configs.Scope = scope ~= "" and scope or "default"
+		local d = Store.load(file())
+		if d and typeof(d.configs) == "table" then
+			local configs = {}
+			for name, values in d.configs do
+				if typeof(name) == "string" and typeof(values) == "table" then configs[name] = values end
+			end
+			Configs.Data = { configs = configs, auto = typeof(d.auto) == "string" and configs[d.auto] and d.auto or nil, autosave = d.autosave == true }
+		end
+		local auto = Configs.Data.auto
+		if auto then
+			Configs.Pending, Configs.Active = Configs.Data.configs[auto], auto
+			Configs.apply(Configs.Pending)
+		end
+	end
+end
+
+-- The saved configs of this game, by name.
+function Library:GetConfigs() return Configs.names() end
+-- The config that was last saved or loaded, if any.
+function Library:GetConfig() return Configs.Active end
+function Library:SaveConfig(name)
+	name = themeName(name)
+	if not name or not Configs.Scope then return false end
+	Configs.save(name)
+	return true
+end
+function Library:LoadConfig(name) return Configs.Scope ~= nil and Configs.load(name) end
+function Library:DeleteConfig(name) return Configs.Scope ~= nil and Configs.delete(name) end
+-- The config that loads by itself when the script starts in this game (nil for none).
+function Library:SetAutoLoad(name)
+	if not Configs.Scope then return false end
+	Configs.Data.auto = name ~= nil and Configs.Data.configs[name] ~= nil and name or nil
+	Configs.write()
+	for _, hook in Configs.Hooks do hook() end
+	return Configs.Data.auto == name
+end
+function Library:GetAutoLoad() return Configs.Data.auto end
+-- A config as one line of text that can be sent to somebody else (the options as they are now when no
+-- name is given), and the way back in. ImportConfig returns the name it was stored under.
+function Library:ExportConfig(name)
+	local values = name and Configs.Data.configs[name] or (name == nil and Configs.snapshot()) or nil
+	if typeof(values) ~= "table" then return nil end
+	local ok, text = pcall(function() return HttpService:JSONEncode({ name = name or Configs.Active or "Shared", values = values }) end)
+	return ok and ("YEN-CONFIG:" .. text) or nil
+end
+function Library:ImportConfig(code, name)
+	if typeof(code) ~= "string" or not Configs.Scope then return nil end
+	local text = string.match((string.gsub(code, "^%s*(.-)%s*$", "%1")), "^YEN%-CONFIG:(.+)$")
+	if not text then return nil end
+	local ok, data = pcall(function() return HttpService:JSONDecode(text) end)
+	if not ok or typeof(data) ~= "table" or typeof(data.values) ~= "table" then return nil end
+	name = themeName(name) or themeName(data.name) or "Shared"
+	Configs.Data.configs[name] = data.values
+	Configs.write()
+	for _, hook in Configs.Hooks do hook() end
+	return name
+end
+
+-- The description of an option sits behind a small (i) next to its title: a click opens it in a card.
+local Hint = { el = nil, skip = nil, turn = 0, fade = nil }
+local INFO_KINDS = { Toggle = true, Slider = true, Dropdown = true, Input = true, Keybind = true, ColorPicker = true, Button = true, Section = true }
+local function textWidth(str, size, bold)
+	local ok, bounds = pcall(function() return TextService:GetTextSize(str, size, bold and Enum.Font.GothamBold or Enum.Font.GothamMedium, Vector2.new(2000, 40)) end)
+	return ok and bounds.X or #str * size * 0.55
+end
+local function placeInfo(el)
+	local root = el.Root
+	local b, title = root:FindFirstChild("Info"), root:FindFirstChild("Title")
+	if not (b and title) then return end
+	local w = math.ceil(textWidth(title.Text, title.TextSize, title.FontFace.Weight == Enum.FontWeight.Bold))
+	if title.TextXAlignment == Enum.TextXAlignment.Center then
+		b.Position = UDim2.new(0.5, w / 2 + 4, 0.5, 0)
+	elseif title.Size.Y.Scale > 0 then
+		b.Position = UDim2.new(0, title.Position.X.Offset + w + 4, 0.5, 0)
+	else
+		b.Position = UDim2.fromOffset(title.Position.X.Offset + w + 4, title.Position.Y.Offset + title.Size.Y.Offset / 2)
+	end
+end
+local function closeHint()
+	local el = Hint.el
+	if not el then return end
+	Hint.el = nil
+	Hint.turn += 1
+	local turn, root = Hint.turn, Gui.Hint
+	if Hint.step then Hint.step:Disconnect(); Hint.step = nil end
+	local b = el.Root:FindFirstChild("Info")
+	if b then setToken(b.Icon, "Img", "SubText", 0.15); setToken(b.Glyph, "Fg", "SubText", 0.15) end
+	Hint.fade.set(0, 0.12)
+	task.delay(0.13, function()
+		if Hint.turn == turn and not Library.Unloaded then root.Visible = false end
+	end)
+end
+local function openHint(el)
+	closeHint()
+	local root, b = Gui.Hint, el.Root:FindFirstChild("Info")
+	if not b or not el.Description then return end
+	local card = root.Card
+	if not Hint.fade then
+		Hint.fade = fader(root)
+		-- any press that is not on this (i) puts the card away
+		connect(UserInputService.InputBegan, function(input)
+			local open = Hint.el
+			if not open or not isPress(input) then return end
+			local info = open.Root:FindFirstChild("Info")
+			local p = pointer(input)
+			if info then
+				local at, size = info.AbsolutePosition, info.AbsoluteSize
+				if p.X >= at.X and p.X <= at.X + size.X and p.Y >= at.Y and p.Y <= at.Y + size.Y then
+					Hint.skip = open -- the click that follows would open it again
+					task.delay(0.4, function() if Hint.skip == open then Hint.skip = nil end end)
+				end
+			end
+			closeHint()
+		end)
+	end
+	Hint.turn += 1
+	local turn = Hint.turn
+	Hint.el = el
+	card.Title.Text = el.Title or ""
+	card.Title.Visible = card.Title.Text ~= ""
+	card.Content.Text = el.Description
+	setToken(b.Icon, "Img", "Accent", 0.15)
+	setToken(b.Glyph, "Fg", "Accent", 0.15)
+	Hint.fade.set(0, 0)
+	root.Size = UDim2.fromOffset(250, 2000)
+	root.Visible = true
+	local function where()
+		local area = Gui.AbsoluteSize
+		local at = b.AbsolutePosition - Gui.AbsolutePosition
+		local w, h = root.AbsoluteSize.X, card.AbsoluteSize.Y
+		local x = math.clamp(at.X - 12, 8, math.max(area.X - w - 8, 8))
+		local y = at.Y + b.AbsoluteSize.Y + 6
+		if y + h > area.Y - 8 then y = at.Y - h - 6 end
+		return x, y, h
+	end
+	task.spawn(function()
+		RunService.RenderStepped:Wait() -- the card sizes itself around the words first
+		if Hint.turn ~= turn or Library.Unloaded then return end
+		local x, y, h = where()
+		root.Size = UDim2.fromOffset(250, h)
+		tween(root, 0, { Position = UDim2.fromOffset(x, y + 6) })
+		tween(root, 0.22, { Position = UDim2.fromOffset(x, y) })
+		Hint.fade.set(1, 0.16)
+		-- it goes with its option: away when that scrolls off, its tab is left or the window is hidden
+		local anchor = b.AbsolutePosition
+		Hint.step = RunService.RenderStepped:Connect(function()
+			if Hint.el ~= el or Library.Unloaded then return end
+			local now, item, seen = b.AbsolutePosition, b, b.Parent ~= nil
+			while seen and item and item ~= Gui do
+				if item:IsA("GuiObject") then
+					seen = item.Visible
+					if seen and item:IsA("ScrollingFrame") then
+						local top = item.AbsolutePosition.Y
+						seen = now.Y >= top - 2 and now.Y <= top + item.AbsoluteSize.Y - 10
+					end
+				end
+				item = item.Parent
+			end
+			if not seen or item ~= Gui or (now - anchor).Magnitude > 3 then closeHint() end
+		end)
+	end)
+end
+
+-- Gives an option its description (nil or "" takes it away again).
+function Element:SetDescription(words)
+	local root = self.Root
+	local b = root:FindFirstChild("Info")
+	words = typeof(words) == "string" and words ~= "" and words or nil
+	self.Description = words
+	if not words then
+		if Hint.el == self then closeHint() end
+		if b then b.Visible = false end
+		return
+	end
+	if not INFO_KINDS[self.Kind] or not root:FindFirstChild("Title") then return end
+	if b then
+		b.Visible = true
+		return
+	end
+	b = Gui.Templates.Info:Clone()
+	b.Parent = root
+	placeInfo(self)
+	connect(b.MouseEnter, function()
+		if Hint.el ~= self then setToken(b.Icon, "Img", "Text", 0.12); setToken(b.Glyph, "Fg", "Text", 0.12) end
+	end)
+	connect(b.MouseLeave, function()
+		if Hint.el ~= self then setToken(b.Icon, "Img", "SubText", 0.2); setToken(b.Glyph, "Fg", "SubText", 0.2) end
+	end)
+	connect(b.MouseButton1Click, function()
+		if Hint.skip == self then Hint.skip = nil; return end
+		openHint(self)
+	end)
+end
+
+-- A box can have a description too: its (i) sits next to the title in the header.
+function Section:SetDescription(words)
+	if not self._info then self._info = setmetatable({ Root = self.Root.Header, Kind = "Section" }, Element) end
+	self._info.Title = self.Title
+	self._info:SetDescription(words)
+end
 function Element:SetTitle(t)
 	self.Title = t
 	local label = self.Root:FindFirstChild("Title")
 	if label then label.Text = t end
 	if self._row then self._row.update(t) end
+	placeInfo(self)
 end
 function Element:SetVisible(v)
 	self.Hidden = not v
 	self.Root.Visible = v
 end
 function Element:Destroy()
+	if Hint.el == self then closeHint() end
+	if self.Flag and Library.Flags[self.Flag] == self then Library.Flags[self.Flag] = nil end
 	local list = self.Section.Elements
 	local i = table.find(list, self)
 	if i then table.remove(list, i) end
@@ -1824,7 +2787,12 @@ function Section:_add(kind, o)
 	root.Parent = self.Items
 	local el = setmetatable({ Root = root, Title = o.Title or "", Section = self, Kind = kind }, Element)
 	table.insert(self.Elements, el)
-	if o.Flag then Library.Flags[o.Flag] = el end
+	if o.Flag then
+		Library.Flags[o.Flag] = el
+		el.Flag = o.Flag
+		Configs.adopt(el, o)
+	end
+	if o.Description then el:SetDescription(o.Description) end
 	return root, el
 end
 
@@ -1857,6 +2825,51 @@ function Section:AddButton(o)
 		setToken(stroke, "Col", "Stroke", 0.5)
 		fire(o.Callback)
 	end)
+	return el
+end
+
+-- Several buttons side by side: AddButtonRow({ { Title = "Save", Callback = f }, { Title = "Load", ... } }).
+-- Style = "Primary" or "Danger" colours one. The buttons are in el.Buttons, by title.
+function Section:AddButtonRow(list)
+	if typeof(list) == "table" and typeof(list.Buttons) == "table" then list = list.Buttons end
+	list = typeof(list) == "table" and list or {}
+	local names = {}
+	for i, b in list do names[i] = tostring(b.Title or "") end
+	local root, el = self:_add("ButtonRow", { Title = table.concat(names, " ") })
+	local n, gap = math.max(#list, 1), 8
+	el.Buttons = {}
+	for i, b in list do
+		local btn = Gui.Templates.Button:Clone()
+		btn.Name = names[i]
+		btn.Title.Text = names[i]
+		btn.Position = UDim2.new((i - 1) / n, (i - 1) * gap / n, 0, 0)
+		btn.Size = UDim2.new(1 / n, -gap * (n - 1) / n, 1, 0)
+		local stroke = btn:FindFirstChildOfClass("UIStroke")
+		local token = (b.Style == "Primary" and "Accent") or (b.Style == "Danger" and "Danger") or nil
+		if token then
+			setToken(btn, "Bg", token)
+			setToken(stroke, "Col", token)
+			if token == "Accent" then
+				setToken(btn.Title, "Fg", "OnAccent")
+			else
+				btn.Title:SetAttribute("Fg", nil)
+				btn.Title.TextColor3 = Color3.new(1, 1, 1)
+			end
+			connect(btn.MouseEnter, function() tween(btn, 0.12, { BackgroundTransparency = 0.15 }) end)
+			connect(btn.MouseLeave, function() tween(btn, 0.2, { BackgroundTransparency = 0 }) end)
+		else
+			hoverToken(btn, btn, "Bg", "SurfaceAlt", "Stroke")
+		end
+		btn.Parent = root
+		connect(btn.MouseButton1Click, function()
+			if not token then
+				setToken(stroke, "Col", "Accent")
+				setToken(stroke, "Col", "Stroke", 0.5)
+			end
+			fire(b.Callback)
+		end)
+		el.Buttons[names[i]] = btn
+	end
 	return el
 end
 
@@ -1971,6 +2984,7 @@ function Section:AddDropdown(o)
 		render()
 		if not silent then fire(o.Callback, el.Value) end
 	end
+	function el:HasOption(opt) return table.find(options, opt) ~= nil end
 	function el:SetOptions(new)
 		for _, b in buttons do b:Destroy() end
 		options, buttons = table.clone(new), {}
@@ -2486,6 +3500,7 @@ function Window:_buildHome(h)
 	-- the profile card only exists in the sidebar layout: elsewhere the logo stands in for it
 	local function logoIsHome() return back.Logo or (back.Profile and not profile.Visible) end
 	self._logoIsHome = logoIsHome
+	self._profileBack = back.Profile == true
 
 	function tab:_style(time)
 		local on = self.Window.Selected == self
@@ -2553,6 +3568,322 @@ function Window:_buildHome(h)
 	return tab
 end
 
+---------------------------------------------------------------------- profile
+-- The player's own page, opened from the profile card (or from the greeting on the home page): how
+-- long and on which days the interface has been used, in which games, at what time of day, and what
+-- gets switched on most. Like the home page it is a tab without a place in the tab list, so boxes can
+-- be added to it: Window.Profile:AddSection(...).
+local MONTHS = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" }
+local WEEKDAYS = { "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" }
+local HOURS_TIERS = { 1, 5, 10, 25, 50, 100, 250, 500, 1000 }
+local STREAK_TIERS = { 3, 7, 14, 30, 60, 100, 200, 365 }
+local DAYS_TIERS = { 7, 30, 60, 100, 200, 365, 730 }
+local function longSpan(seconds)
+	local minutes = math.floor(seconds / 60)
+	if minutes >= 60 then return string.format("%dh %02dm", minutes // 60, minutes % 60) end
+	return minutes .. "m"
+end
+local function plural(n, word)
+	return n .. " " .. word .. (n == 1 and "" or "s")
+end
+local function hourName(h) -- 0..23
+	return (h % 12 == 0 and 12 or h % 12) .. (h < 12 and "am" or "pm")
+end
+local function noonToday()
+	local t = os.date("*t")
+	return os.time({ year = t.year, month = t.month, day = t.day, hour = 12 }), t.wday
+end
+
+function Window:ShowProfile()
+	if not self.Profile then return end
+	if not self.Visible then self:SetVisible(true) end
+	if self.Minimized then self:SetMinimized(false) end
+	self:SelectTab(self.Profile)
+end
+
+function Window:_buildProfile()
+	local data = Usage.Data
+	local tab = setmetatable({ Window = self, Title = "Profile", Sections = {}, _sides = { Left = 0, Right = 0 }, IsHome = true }, Tab)
+	local page = Gui.Templates.Page:Clone()
+	page.Name = "Profile"
+	page.Visible = false
+	local top = Gui.Templates.ProfileTop:Clone()
+	top.Name = "Top"
+	top.Parent = page
+	local y = 14 + top.Size.Y.Offset + 12
+	page:SetAttribute("Y", y)
+	page.Left.Position, page.Right.Position = UDim2.fromOffset(14, y), UDim2.new(0.5, 6, 0, y)
+	page.Parent = self.Pages
+	tab.Page = page
+	self:_watchCanvas(page)
+	self.Profile = tab
+
+	local hero, heat = top.Hero, top.Heat
+	local since = os.date("*t", data.first)
+	hero.Avatar.Image = string.format("rbxthumb://type=AvatarHeadShot&id=%d&w=150&h=150", math.max(LocalPlayer.UserId, 1))
+	hero:FindFirstChild("Name").Text = LocalPlayer.DisplayName
+	hero.Sub.Text = string.format("@%s  ·  with %s since %d %s %d", LocalPlayer.Name, self.Title, since.day, MONTHS[since.month], since.year)
+
+	-- the four facts under the name
+	local tiles = {}
+	local function tile(title)
+		local t = Gui.Templates.HomeStat:Clone()
+		t.Name = title
+		t.Title.Text = title
+		t.Parent = top.Stats
+		table.insert(tiles, t)
+		return t.Value
+	end
+	local timeValue, daysValue, streakValue, sessionValue = tile("Time used"), tile("Days active"), tile("Day streak"), tile("This session")
+	for i, t in tiles do
+		local n = #tiles
+		t.Position = UDim2.new((i - 1) / n, (i - 1) * 12 / n, 0, 0)
+		t.Size = UDim2.new(1 / n, -12 * (n - 1) / n, 1, 0)
+	end
+
+	-- how many days in a row up to today, the longest run ever, and how many days in all
+	local function streaks()
+		local days = data.days
+		local noon = noonToday()
+		local current = 0
+		while (tonumber(days[Usage.day(noon - current * 86400)]) or 0) > 0 do current += 1 end
+		local keys = {}
+		for k, v in days do
+			if (tonumber(v) or 0) > 0 then table.insert(keys, k) end
+		end
+		table.sort(keys)
+		local best, run, prev = 0, 0, nil
+		for _, k in keys do
+			local yy, mm, dd = string.match(k, "^(%d+)%-(%d+)%-(%d+)$")
+			if yy then
+				local at = os.time({ year = tonumber(yy), month = tonumber(mm), day = tonumber(dd), hour = 12 })
+				run = (prev and math.abs(at - prev - 86400) < 7200) and run + 1 or 1
+				best, prev = math.max(best, run), at
+			end
+		end
+		return current, math.max(best, current), #keys
+	end
+
+	-- the calendar: one column a week, newest on the right, brighter the longer that day was
+	local CELL, PITCH, ALPHA = 12, 15, { 0.72, 0.5, 0.25, 0 }
+	local grid, months, readout = heat.Grid, heat.Months, heat.Readout
+	months.ClipsDescendants = false
+	local shownWeeks, summary = 0, ""
+	local function weeksThatFit()
+		local s = math.max(self.Root.Scale.Scale, 0.01)
+		return math.clamp(math.floor((grid.AbsoluteSize.X / s + (PITCH - CELL)) / PITCH), 4, 53), grid.AbsoluteSize.X / s
+	end
+	local function drawHeat()
+		local weeks, width = weeksThatFit()
+		for _, c in grid:GetChildren() do c:Destroy() end
+		for _, c in months:GetChildren() do c:Destroy() end
+		shownWeeks = weeks
+		local noon, weekday = noonToday()
+		local first = noon - ((weeks - 1) * 7 + (weekday - 1)) * 86400
+		local list, peak, active = {}, 1, 0
+		for i = 0, weeks * 7 - 1 do
+			local at = first + i * 86400
+			if at > noon + 3600 then break end
+			local v = tonumber(data.days[Usage.day(at)]) or 0
+			if v > 0 then active += 1 end
+			peak = math.max(peak, v)
+			list[i] = { at = at, v = v }
+		end
+		summary = plural(active, "day") .. " in the last " .. weeks .. " weeks"
+		readout.Text = summary
+		local x0 = math.max(math.floor(width - (weeks * PITCH - (PITCH - CELL))), 0)
+		local function monthOf(col)
+			local e = list[col * 7]
+			return e and os.date("*t", e.at).month or nil
+		end
+		for col = 0, weeks - 1 do
+			local m = monthOf(col)
+			local starts = m ~= nil and ((col == 0 and monthOf(2) == m) or (col > 0 and monthOf(col - 1) ~= m))
+			if starts then
+				local label = heat.Days:FindFirstChildOfClass("TextLabel"):Clone()
+				label.Name = MONTHS[m]
+				label.Text = MONTHS[m]
+				label.Position = UDim2.fromOffset(x0 + col * PITCH, 0)
+				label.Size = UDim2.fromOffset(40, 12)
+				label.Parent = months
+			end
+			for row = 0, 6 do
+				local e = list[col * 7 + row]
+				if not e then break end
+				local cell = Gui.Templates.HeatCell:Clone()
+				cell.Position = UDim2.fromOffset(x0 + col * PITCH, row * PITCH)
+				local level = e.v > 0 and math.clamp(math.ceil(e.v / peak * 4), 1, 4) or 0
+				if level > 0 then
+					setToken(cell, "Bg", "Accent")
+					cell.BackgroundTransparency = ALPHA[level]
+				end
+				cell.Parent = grid
+				cell.MouseEnter:Connect(function()
+					local d = os.date("*t", e.at)
+					readout.Text = string.format("%s %d %s  ·  %s", WEEKDAYS[d.wday], d.day, MONTHS[d.month], e.v > 0 and longSpan(math.max(e.v, 60)) or "not used")
+				end)
+				cell.MouseLeave:Connect(function() readout.Text = summary end)
+			end
+		end
+	end
+
+	-- the boxes under the calendar
+	local gamesBox = tab:AddSection({ Title = "Games", Side = "Left" })
+	local goalsBox = tab:AddSection({ Title = "Milestones", Side = "Left" })
+	local hoursBox = tab:AddSection({ Title = "Busiest hours", Side = "Right" })
+	local usedBox = tab:AddSection({ Title = "Most used", Side = "Right" })
+	local function clear(box)
+		for _, c in box.Items:GetChildren() do
+			if c:IsA("GuiObject") then c:Destroy() end
+		end
+	end
+	local function bar(box, order, title, value, fraction)
+		local row = Gui.Templates.BarRow:Clone()
+		row.LayoutOrder = order
+		row.Title.Text = title
+		row.Value.Text = value
+		row.Track.Fill.Size = UDim2.fromScale(0, 1)
+		row.Parent = box.Items
+		tween(row.Track.Fill, 0.6, { Size = UDim2.fromScale(math.clamp(fraction, 0, 1), 1) })
+	end
+	local function note(box, words)
+		local row = Gui.Templates.Paragraph:Clone()
+		row.Title.Visible = false
+		row.Content.Text = words
+		row.Parent = box.Items
+	end
+	local function ranked(map, limit)
+		local list = {}
+		for k, v in map do
+			if typeof(k) == "string" and (tonumber(v) or 0) > 0 then table.insert(list, { k, tonumber(v) }) end
+		end
+		table.sort(list, function(a, b) return a[2] > b[2] end)
+		while #list > limit do table.remove(list) end
+		return list
+	end
+	local function goal(order, title, value, tiers, toGo, past)
+		local target
+		for _, t in tiers do
+			if value < t then target = t; break end
+		end
+		if target then
+			bar(goalsBox, order, title, string.format(toGo, math.floor(value), target), value / target)
+		else
+			bar(goalsBox, order, title, string.format(past, math.floor(value)), 1)
+		end
+	end
+	local function drawBoxes(best, activeDays)
+		clear(gamesBox)
+		local games = ranked(data.games, 6)
+		for i, g in games do bar(gamesBox, i, g[1], longSpan(g[2]), g[2] / games[1][2]) end
+		if #games == 0 then note(gamesBox, "The games you use " .. self.Title .. " in show up here.") end
+
+		clear(goalsBox)
+		goal(1, "Hours", data.total / 3600, HOURS_TIERS, "%dh of %dh", "%dh")
+		goal(2, "Best streak", best, STREAK_TIERS, "%d of %d days", "%d days")
+		goal(3, "Days active", activeDays, DAYS_TIERS, "%d of %d days", "%d days")
+
+		clear(hoursBox)
+		local chart = Gui.Templates.HourChart:Clone()
+		chart.Parent = hoursBox.Items
+		local peak, peakHour = 0, nil
+		for h = 1, 24 do
+			if data.hours[h] > peak then peak, peakHour = data.hours[h], h end
+		end
+		for h = 1, 24 do
+			local b = Gui.Templates.HourBar:Clone()
+			local v = data.hours[h]
+			b.Position = UDim2.new((h - 1) / 24, 1, 1, 0)
+			b.Size = UDim2.new(1 / 24, -2, 0, 2)
+			if v > 0 then
+				b.BackgroundTransparency = h == peakHour and 0 or 0.45
+				tween(b, 0.6, { Size = UDim2.new(1 / 24, -2, math.max(v / peak, 0.06), 0) })
+			else
+				setToken(b, "Bg", "SurfaceAlt")
+			end
+			b.Parent = chart.Bars
+		end
+		if peakHour then
+			local row = Gui.Templates.Paragraph:Clone()
+			row.LayoutOrder = 2
+			row.Title.Visible = false
+			row.Content.Text = "Most of your time is around " .. hourName(peakHour - 1) .. "."
+			row.Parent = hoursBox.Items
+		end
+
+		clear(usedBox)
+		local used = ranked(data.features, 5)
+		for i, f in used do bar(usedBox, i, f[1], plural(f[2], "time"), f[2] / used[1][2]) end
+		if #used == 0 then note(usedBox, "Switch features on and the ones you use most show up here.") end
+	end
+
+	local function refresh(full)
+		Usage.tick()
+		local current, best, activeDays = streaks()
+		timeValue.Text = longSpan(data.total)
+		daysValue.Text = tostring(activeDays)
+		streakValue.Text = plural(current, "day")
+		sessionValue.Text = clockText(os.clock() - Usage.Began)
+		if full then
+			drawHeat()
+			drawBoxes(best, activeDays)
+		end
+	end
+	self._profileRefresh = refresh
+	refresh(false)
+	task.spawn(function()
+		while not Library.Unloaded do
+			task.wait(1)
+			if page.Visible and not Library.Unloaded then refresh(false) end
+		end
+	end)
+	-- a different layout or size changes how many weeks fit
+	local sizeTurn = 0
+	connect(grid:GetPropertyChangedSignal("AbsoluteSize"), function()
+		sizeTurn += 1
+		local turn = sizeTurn
+		task.delay(0.45, function()
+			if sizeTurn == turn and page.Visible and not Library.Unloaded and weeksThatFit() ~= shownWeeks then drawHeat() end
+		end)
+	end)
+
+	-- the ways in: the profile card of the sidebar, and the greeting on the home page
+	local card = self.TabBar.Profile
+	local cardStroke = card:FindFirstChildOfClass("UIStroke")
+	local hover, wasOn = false, false
+	local function hitOver(target)
+		local hit = Instance.new("TextButton")
+		hit.Name = "Hit"
+		hit.Text = ""
+		hit.BackgroundTransparency = 1
+		hit.Size = UDim2.fromScale(1, 1)
+		hit.ZIndex = 5
+		hit.Parent = target
+		connect(hit.MouseButton1Click, function() self:ShowProfile() end)
+		return hit
+	end
+	function tab:_style(time)
+		local on = self.Window.Selected == self
+		if not self.Window._profileBack then setToken(cardStroke, "Col", (on or hover) and "Accent" or "Stroke", time) end
+		if on and not wasOn then task.defer(refresh, true) end
+		wasOn = on
+	end
+	if not self._profileBack then
+		local hit = hitOver(card)
+		connect(hit.MouseEnter, function() hover = true; tab:_style(0.15) end)
+		connect(hit.MouseLeave, function() hover = false; tab:_style(0.25) end)
+	end
+	if self.Home then
+		local greeting = self.Home.Page.Top.Hero
+		local stroke = greeting:FindFirstChildOfClass("UIStroke")
+		local hit = hitOver(greeting)
+		connect(hit.MouseEnter, function() setToken(stroke, "Col", "Accent", 0.15) end)
+		connect(hit.MouseLeave, function() setToken(stroke, "Col", "Stroke", 0.25) end)
+	end
+	tab:_style(0)
+	return tab
+end
+
 ---------------------------------------------------------------------- settings tab
 function Window:_buildSettings()
 	local tab = self:AddTab({ Title = "Settings", Icon = "gear", Order = 9999, Select = false })
@@ -2577,6 +3908,187 @@ function Window:_buildSettings()
 			self:_syncIsland(true)
 		end })
 		self._islandToggle:SetVisible(not self.HasPremium or self.Premium)
+	end
+
+	local function say(title, words, kind)
+		Library:Notify({ Title = title, Content = words, Type = kind, Duration = 4 })
+	end
+
+	-- themes people make: every colour can be changed, and the result saved under a name and shared
+	local LABELS = { Background = "Background", Surface = "Boxes", SurfaceAlt = "Controls", Stroke = "Outlines", Text = "Text", SubText = "Quiet text", Accent = "Accent", OnAccent = "Text on accent" }
+	local maker = tab:AddSection({ Title = "Themes", Side = "Left" })
+	local pickers, themeList, themeBox, pasteTheme = {}, nil, nil, nil
+	local function themeOptions()
+		local list = Library:GetThemes()
+		table.insert(list, 1, "None")
+		return list
+	end
+	themeList = maker:AddDropdown({
+		Title = "My themes", Options = themeOptions(), Default = Library:GetTheme() or "None",
+		Description = "Themes you made or pasted in. None goes back to the palette and accent picked above.",
+		Callback = function(v) Library:SetTheme(v ~= "None" and v or nil) end,
+	})
+	local painting = false
+	for _, key in THEME_KEYS do
+		pickers[key] = maker:AddColorPicker({ Title = LABELS[key], Default = Theme[key], Callback = function(c)
+			if not draft then
+				draft = {}
+				for _, k in THEME_KEYS do draft[k] = Theme[k] end
+			end
+			draft[key] = c
+			if painting then return end
+			painting = true -- the whole interface is recoloured at most thirty times a second while dragging
+			task.delay(0.03, function()
+				painting = false
+				if draft and not Library.Unloaded then applyTheme(false) end
+			end)
+		end })
+	end
+	themeBox = maker:AddInput({ Title = "Theme name", Placeholder = "My theme", Default = Library:GetTheme() or "" })
+	maker:AddButtonRow({
+		{ Title = "Save", Style = "Primary", Callback = function()
+			local name = themeName(themeBox.Value)
+			if not name or name == "None" then say("Themes", "Give the theme a name first.", "Warning"); return end
+			local colors = {}
+			for _, k in THEME_KEYS do colors[k] = pickers[k].Value end
+			Library:AddTheme(name, colors)
+			Library:SetTheme(name)
+			say("Themes", "Saved \"" .. name .. "\".", "Success")
+		end },
+		{ Title = "Undo", Callback = function()
+			if not draft then return end
+			draft = nil
+			applyTheme(true)
+			for _, hook in settingHooks do hook("Theme", Config.Theme, true) end
+		end },
+		{ Title = "Delete", Callback = function()
+			local name = Library:GetTheme()
+			if not name then say("Themes", "Pick one of your themes first.", "Warning"); return end
+			if Library:Confirm({ Title = "Delete this theme?", Content = "\"" .. name .. "\" will be gone for good.", Confirm = "Delete", Danger = true }) then
+				Library:RemoveTheme(name)
+			end
+		end },
+	})
+	maker:AddButton({ Title = "Copy theme code", Description = "Copies the theme you are using as one line of text. Anyone can paste it into their own Themes box.", Callback = function()
+		local name = Library:GetTheme()
+		local code = name and not draft and Library:ExportTheme(name) or nil
+		if not code then say("Themes", "Save the theme first, then copy its code.", "Warning"); return end
+		if env.setclipboard and pcall(env.setclipboard, code) then
+			say("Themes", "Theme code copied.", "Success")
+		else
+			Library:Popup({ Title = "Theme code", Content = "Copy this line and send it to whoever wants the theme.", Input = { Default = code }, Dismiss = true })
+		end
+	end })
+	pasteTheme = maker:AddInput({ Title = "Paste a theme code", Placeholder = "YEN-THEME:…", Callback = function(code)
+		if code == "" then return end
+		local name = Library:ImportTheme(code)
+		pasteTheme:Set("", true)
+		if name then
+			Library:SetTheme(name)
+			say("Themes", "Added \"" .. name .. "\".", "Success")
+		else
+			say("Themes", "That is not a theme code.", "Error")
+		end
+	end })
+	table.insert(settingHooks, function(key)
+		if key ~= "Theme" and key ~= "Themes" and key ~= "Palette" and key ~= "Accent" then return end
+		if key == "Themes" then themeList:SetOptions(themeOptions()) end
+		themeList:Set(Library:GetTheme() or "None", true)
+		if Library:GetTheme() then themeBox:Set(Library:GetTheme(), true) end
+		if not draft then
+			for k, picker in pickers do picker:Set(Theme[k], true) end
+		end
+	end)
+
+	-- configs: the options of this game's tabs, saved under a name
+	if self.HasConfigs then
+		local box = tab:AddSection({ Title = "Configs", Side = "Right" })
+		local nameBox, listBox, autoLoad, pasteConfig
+		nameBox = box:AddInput({ Title = "Config name", Placeholder = "My config", Default = Configs.Active or "" })
+		listBox = box:AddDropdown({
+			Title = "Saved configs", Options = Configs.names(), Default = Configs.Active,
+			Description = "Configs belong to the game you are in. Each one remembers every option in that game's tabs.",
+			Callback = function(v)
+				nameBox:Set(v or "", true)
+				autoLoad:Set(v ~= nil and Configs.Data.auto == v, true)
+			end,
+		})
+		box:AddButtonRow({
+			{ Title = "Save", Style = "Primary", Callback = function()
+				local name = themeName(nameBox.Value)
+				if not name then say("Configs", "Type a name for the config first.", "Warning"); return end
+				Configs.save(name)
+				say("Configs", "Saved \"" .. name .. "\".", "Success")
+			end },
+			{ Title = "Load", Callback = function()
+				local name = listBox.Value
+				if not name or not Configs.load(name) then say("Configs", "Pick a saved config first.", "Warning"); return end
+				say("Configs", "Loaded \"" .. name .. "\".", "Success")
+			end },
+			{ Title = "Delete", Callback = function()
+				local name = listBox.Value
+				if not name then say("Configs", "Pick a saved config first.", "Warning"); return end
+				if Library:Confirm({ Title = "Delete this config?", Content = "\"" .. name .. "\" will be gone for good.", Confirm = "Delete", Danger = true }) then
+					Configs.delete(name)
+				end
+			end },
+		})
+		autoLoad = box:AddToggle({
+			Title = "Load on start", Default = Configs.Active ~= nil and Configs.Data.auto == Configs.Active,
+			Description = "The picked config is loaded by itself every time the script starts in this game.",
+			Callback = function(on)
+				local name = listBox.Value
+				if on and not name then
+					autoLoad:Set(false, true)
+					say("Configs", "Pick a saved config first.", "Warning")
+					return
+				end
+				if on then
+					Configs.Data.auto = name
+				elseif Configs.Data.auto == name then
+					Configs.Data.auto = nil
+				end
+				Configs.write()
+			end,
+		})
+		box:AddToggle({
+			Title = "Autosave", Default = Configs.Data.autosave,
+			Description = "Every change you make is written to the config you last saved or loaded, a moment after you make it.",
+			Callback = function(on)
+				Configs.Data.autosave = on
+				Configs.write()
+			end,
+		})
+		box:AddButton({ Title = "Copy config code", Description = "Copies the picked config as one line of text that somebody else can paste in.", Callback = function()
+			local name = listBox.Value
+			local code = name and Library:ExportConfig(name) or nil
+			if not code then say("Configs", "Pick a saved config first.", "Warning"); return end
+			if env.setclipboard and pcall(env.setclipboard, code) then
+				say("Configs", "Config code copied.", "Success")
+			else
+				Library:Popup({ Title = "Config code", Content = "Copy this line and send it to whoever wants the config.", Input = { Default = code }, Dismiss = true })
+			end
+		end })
+		pasteConfig = box:AddInput({ Title = "Paste a config code", Placeholder = "YEN-CONFIG:…", Callback = function(code)
+			if code == "" then return end
+			local name = Library:ImportConfig(code)
+			pasteConfig:Set("", true)
+			if name then
+				listBox:Set(name, true)
+				nameBox:Set(name, true)
+				say("Configs", "Added \"" .. name .. "\". Press Load to use it.", "Success")
+			else
+				say("Configs", "That is not a config code.", "Error")
+			end
+		end })
+		table.insert(Configs.Hooks, function()
+			listBox:SetOptions(Configs.names())
+			local keep = Configs.Active or listBox.Value
+			if keep ~= nil and Configs.Data.configs[keep] == nil then keep = nil end
+			listBox:Set(keep, true)
+			if keep then nameBox:Set(keep, true) end
+			autoLoad:Set(keep ~= nil and Configs.Data.auto == keep, true)
+		end)
 	end
 
 	local misc = tab:AddSection({ Title = "Controls", Side = "Right" })
@@ -3136,8 +4648,17 @@ function Library:CreateWindow(o)
 	if o.KeybindList == false then Config.KeybindList = false end
 	if o.Watermark == false then Config.Watermark = false end
 	loadConfig()
+	loadThemes()
 	init()
 
+	local terms = o.Terms
+	if typeof(terms) == "table" and terms.Enabled ~= false then
+		if not runTerms(terms) then
+			fire(terms.Declined)
+			Library:Unload()
+			coroutine.yield() -- the terms were declined: stop the calling script here
+		end
+	end
 	local ks = o.KeySystem
 	if ks and ks.Enabled ~= false then
 		if ks.Title == nil then ks.Title = o.Title end
@@ -3171,6 +4692,8 @@ function Library:CreateWindow(o)
 		HasPremium = premium ~= nil, Premium = premium ~= nil and premium.Active == true, _premium = premium or {},
 	}, Window)
 	Library.Window = self
+	self.HasConfigs = o.Configs ~= false
+	if self.HasConfigs then Configs.init(typeof(o.Configs) == "table" and o.Configs.Scope or nil) end
 
 	top.Titles.Title.Text = title
 	top.Titles.SubTitle.Text = o.SubTitle or ""
@@ -3280,6 +4803,17 @@ function Library:CreateWindow(o)
 	end
 
 	if o.Home ~= false then self:_buildHome(o.Home) end
+	if o.Profile ~= false then
+		local named = typeof(o.Profile) == "table" and typeof(o.Profile.Game) == "string" and o.Profile.Game or nil
+		Usage.start(named)
+		if not named then
+			task.spawn(function() -- the name of the experience, when it can be looked up
+				local ok, info = pcall(function() return game:GetService("MarketplaceService"):GetProductInfo(game.PlaceId) end)
+				Usage.Game = ok and typeof(info) == "table" and typeof(info.Name) == "string" and info.Name ~= "" and info.Name or ("Place " .. game.PlaceId)
+			end)
+		end
+		self:_buildProfile()
+	end
 	self:_applyLayout(false)
 	self:_buildOverlays(o)
 	if o.Island ~= false then self:_buildIsland(o) end
@@ -3301,6 +4835,8 @@ end
 
 function Library:Unload()
 	if Library.Unloaded then return end
+	Usage.tick()
+	Usage.save()
 	Library.Unloaded = true
 	for _, c in connections do c:Disconnect() end
 	table.clear(connections)

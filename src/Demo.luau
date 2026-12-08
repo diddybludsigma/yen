@@ -70,6 +70,15 @@ local Window = Yen:CreateWindow({
 	Title = "Yen",
 	SubTitle = "Interface Suite",
 	ToggleKey = Enum.KeyCode.RightShift,
+	-- the terms screen comes before everything else (test switch: set YenTerms on Workspace to see it)
+	Terms = workspace:GetAttribute("YenTerms") and {
+		Version = "1",
+		Sections = {
+			{ Title = "1. Using this script", Text = "By pressing Accept you agree to everything written here. If you do not agree, press Decline and nothing is loaded." },
+			{ Title = "2. Your account", Text = "Whatever happens to your account while you use this script is your own responsibility." },
+			{ Title = "3. Keys", Text = "A key is for one person. Sharing or reselling a key can get it removed." },
+		},
+	} or nil,
 	KeySystem = {
 		Enabled = workspace:GetAttribute("YenNoKey") ~= true,
 		Key = "yen_key",
@@ -100,6 +109,7 @@ local Window = Yen:CreateWindow({
 	Home = workspace:GetAttribute("YenHome") ~= "Off" and {
 		Back = homeBack and string.split(homeBack, ",") or nil,
 		Changelog = {
+			{ Title = "Version 1.4", Date = "8 Dec", Lines = { "Configs, themes and pop-ups", "A terms screen", "Your own profile page: click your name" } },
 			{ Title = "Version 1.3", Date = "5 Dec", Lines = { "A home page that is part of the window", "A premium box on the home page" } },
 			{ Title = "Version 1.2", Date = "5 Dec", Lines = { "Boxes can be dragged anywhere", "The watermark can be moved", "A smaller compact pill" } },
 		},
@@ -113,10 +123,12 @@ local Visuals = Window:AddTab({ Title = "Visuals", Icon = "eye-open" })
 local Plain = Window:AddTab({ Title = "World" }) -- no icon: falls back to the letter
 
 local general = Home:AddSection({ Title = "General", Side = "Left" })
-general:AddToggle({ Title = "Enable feature", Default = true, Flag = "Feature", Callback = function(v) print("feature", v) end })
-general:AddToggle({ Title = "Silent mode", Callback = function(v) print("silent", v) end })
-general:AddSlider({ Title = "Speed", Min = 0, Max = 100, Default = 64, Suffix = "%", Flag = "Speed", Callback = function(v) print("speed", v) end })
-general:AddDropdown({ Title = "Mode", Options = { "Relaxed", "Balanced", "Aggressive" }, Default = "Balanced", Callback = function(v) print("mode", v) end })
+-- Description puts a small (i) next to the title; a click on it shows the words.
+-- Flag gives the option a name: options with a flag are what a config saves (Settings > Configs).
+general:AddToggle({ Title = "Enable feature", Default = true, Flag = "Feature", Description = "Turns the main feature on. This is where a longer explanation of an option goes, so the page itself stays short.", Callback = function(v) print("feature", v) end })
+general:AddToggle({ Title = "Silent mode", Flag = "Silent", Callback = function(v) print("silent", v) end })
+general:AddSlider({ Title = "Speed", Min = 0, Max = 100, Default = 64, Suffix = "%", Flag = "Speed", Description = "How fast it goes, as a share of full speed.", Callback = function(v) print("speed", v) end })
+general:AddDropdown({ Title = "Mode", Options = { "Relaxed", "Balanced", "Aggressive" }, Default = "Balanced", Flag = "Mode", Callback = function(v) print("mode", v) end })
 general:AddButton({ Title = "Send a notification", Callback = function()
 	Yen:Notify({ Title = "Hello", Content = "This is what a notification looks like.", Type = "Success" })
 end })
@@ -127,6 +139,32 @@ look:AddKeybind({ Title = "Quick action", Default = Enum.KeyCode.G, Callback = f
 look:AddColorPicker({ Title = "Highlight color", Default = Color3.fromRGB(124, 108, 255), Callback = function(c) print("color", c) end })
 look:AddDivider()
 look:AddParagraph({ Title = "About", Content = "Every control on this page comes from a template in the design file." })
+
+-- pop-ups: Alert, Confirm and Prompt wait for the answer; Popup takes every option
+local pops = Home:AddSection({ Title = "Pop-ups", Side = "Right" })
+pops:AddButtonRow({
+	{ Title = "Warning", Callback = function()
+		Yen:Alert("Heads up", "This is what a warning looks like.", "Warning")
+	end },
+	{ Title = "Confirm", Callback = function()
+		local yes = Yen:Confirm({ Title = "Reset everything?", Content = "Every option goes back to how it started.", Confirm = "Reset", Danger = true })
+		Yen:Notify({ Title = "Confirm", Content = yes and "You said yes." or "You said no." })
+	end },
+})
+pops:AddButtonRow({
+	{ Title = "Ask", Callback = function()
+		local name = Yen:Prompt({ Title = "Name this spot", Content = "Pick a name you will recognise later.", Placeholder = "Corner three" })
+		if name then Yen:Notify({ Title = "Prompt", Content = "You typed: " .. name }) end
+	end },
+	{ Title = "Custom", Style = "Primary", Callback = function()
+		Yen:Popup({
+			Title = "Update 1.4", Type = "Success",
+			Content = "Configs, themes, pop-ups and a profile page.",
+			Checkbox = "Don't show this again",
+			Buttons = { { Title = "Later" }, { Title = "Nice", Style = "Primary" } },
+		})
+	end },
+})
 
 local status = Home:AddSection({ Title = "Status", Side = "Left" })
 status:AddLabel("Everything is running. Press RightShift to hide the interface at any time.")
