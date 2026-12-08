@@ -1,6 +1,6 @@
 -- Yen interface library (single-file build). Generated from the Studio design; edit there, then re-pack.
 local NAME = "Yen"
-local VERSION = "1.3.1"
+local VERSION = "1.3.2"
 local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
@@ -541,7 +541,8 @@ local gap = Instance.new("UIPadding")
 gap.PaddingTop = UDim.new(0, 8)
 gap.Parent = root
 root.AutomaticSize = Enum.AutomaticSize.None
-root.Size = UDim2.new(1, 0, 0, 0)
+root.Size = UDim2.new(1, 0, 0, 2000)
+root.Visible = false
 card.AnchorPoint = Vector2.new(0, 1)
 card.Position = UDim2.new(0, 340, 1, 0)
 root.Parent = Gui.Notifications
@@ -550,6 +551,12 @@ local closed = false
 task.spawn(function()
 RunService.RenderStepped:Wait() -- the card needs a frame to size itself around its text
 if closed or not root.Parent then return end
+local content = card.Body.Content
+local height = content.AbsoluteSize.Y
+content.AutomaticSize = Enum.AutomaticSize.None
+content.Size = UDim2.new(1, 0, 0, height)
+root.Size = UDim2.new(1, 0, 0, 0)
+root.Visible = true
 tween(root, 0.3, { Size = UDim2.new(1, 0, 0, card.AbsoluteSize.Y + 8) })
 tween(card, 0.45, { Position = UDim2.new(0, 0, 1, 0) })
 tween(card.Progress.Fill, duration, { Size = UDim2.fromScale(0, 1) }, LINEAR)
