@@ -1,7 +1,7 @@
 -- Yen interface library (source).
 -- The design lives in StarterGui.Yen. The build step swaps the EMBED and ICONS lines for the packed GUI tree and icon data.
 local NAME = "Yen"
-local VERSION = "1.4.1"
+local VERSION = "1.4.2"
 
 local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
@@ -754,9 +754,10 @@ local function runKeySystem(o)
 	local hours = tonumber(o.Duration) or 24 -- how long a remembered key stays valid; 0 keeps it until it stops validating
 	local function validate(key)
 		if typeof(o.Validate) == "function" then
-			local ok, valid, msg = pcall(o.Validate, key)
+			-- a third value, when given, is how many seconds the key itself still has
+			local ok, valid, msg, left = pcall(o.Validate, key)
 			if not ok then return false, "Could not check that key. Try again." end
-			return valid == true, msg
+			return valid == true, msg, tonumber(left)
 		end
 		if typeof(o.Key) == "string" and key == o.Key then return true end
 		for _, k in o.Keys or {} do
@@ -773,9 +774,12 @@ local function runKeySystem(o)
 			local age = os.time() - (tonumber(saved.at) or 0)
 			if hours > 0 and (age < 0 or age >= hours * 3600) then
 				expired = true
-			elseif validate(saved.key) then
-				keyState = { at = tonumber(saved.at) or os.time(), hours = hours, saved = true }
-				return true
+			else
+				local valid, _, left = validate(saved.key)
+				if valid then
+					keyState = { at = tonumber(saved.at) or os.time(), hours = hours, saved = true, ends = left and os.time() + left or nil }
+					return true
+				end
 			end
 		end
 	end
@@ -815,7 +819,7 @@ local function runKeySystem(o)
 		if key == "" then setStatus("Enter a key first.", "Warning"); return end
 		busy = true
 		verify.Text = "Checking…"
-		local ok, msg = validate(key)
+		local ok, msg, left = validate(key)
 		if ok then
 			setStatus(msg or "Key accepted.", "Success")
 			setToken(inputStroke, "Col", "Success", 0.2)
@@ -823,7 +827,7 @@ local function runKeySystem(o)
 			if saveKey and remember:GetAttribute("Checked") then
 				Store.write("key.json", HttpService:JSONEncode({ key = key, at = os.time() }))
 			end
-			keyState = { at = os.time(), hours = hours, saved = saveKey and remember:GetAttribute("Checked") == true }
+			keyState = { at = os.time(), hours = hours, saved = saveKey and remember:GetAttribute("Checked") == true, ends = left and os.time() + left or nil }
 			task.wait(0.55)
 			result = true
 			done:Fire()
@@ -3400,7 +3404,10 @@ function Window:_buildHome(h)
 		table.insert(stats, s)
 		return s
 	end
-	local function keyLeft() -- seconds a remembered key still has, or nil when that does not apply
+	local function keyLeft() -- seconds the key still has, or nil when that does not apply
+		-- the key's own end, when its check said it (a key from a server that runs out); otherwise
+		-- how long a remembered key is kept
+		if keyState and keyState.ends then return keyState.ends - os.time() end
 		if not keyState or not keyState.saved or keyState.hours <= 0 then return nil end
 		return keyState.at + keyState.hours * 3600 - os.time()
 	end
