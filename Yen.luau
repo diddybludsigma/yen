@@ -1,6 +1,6 @@
 -- Yen interface library (single-file build). Generated from the Studio design; edit there, then re-pack.
 local NAME = "Yen"
-local VERSION = "1.4.2"
+local VERSION = "1.4.3"
 local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
@@ -1152,12 +1152,15 @@ note.Text = v and idle or "Scroll to the end to accept"
 end
 local function check()
 if layout.AbsoluteContentSize.Y <= 0 or body.AbsoluteWindowSize.Y <= 0 then return end -- not laid out yet
-local room = body.CanvasSize.Y.Offset - body.AbsoluteWindowSize.Y / shrink()
-if room <= 4 or body.CanvasPosition.Y >= room - 8 then setReady(true, 0.2) end
+local room = body.CanvasSize.Y.Offset * shrink() - body.AbsoluteWindowSize.Y
+if room <= 4 or body.CanvasPosition.Y >= room - 12 then setReady(true, 0.2) end
 end
 if o.MustScroll ~= false and not short then
 setReady(false, 0)
 connect(body:GetPropertyChangedSignal("CanvasPosition"), check)
+connect(body:GetPropertyChangedSignal("AbsoluteWindowSize"), function()
+if body.CanvasPosition.Y > 0 then check() end
+end)
 else
 note.Text = idle
 end

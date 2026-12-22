@@ -1,7 +1,7 @@
 -- Yen interface library (source).
 -- The design lives in StarterGui.Yen. The build step swaps the EMBED and ICONS lines for the packed GUI tree and icon data.
 local NAME = "Yen"
-local VERSION = "1.4.2"
+local VERSION = "1.4.3"
 
 local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
@@ -1243,12 +1243,18 @@ local function runTerms(o)
 	end
 	local function check()
 		if layout.AbsoluteContentSize.Y <= 0 or body.AbsoluteWindowSize.Y <= 0 then return end -- not laid out yet
-		local room = body.CanvasSize.Y.Offset - body.AbsoluteWindowSize.Y / shrink()
-		if room <= 4 or body.CanvasPosition.Y >= room - 8 then setReady(true, 0.2) end
+		-- CanvasPosition counts pixels of the screen, so all of it is measured there: on a phone the
+		-- card is scaled down, and its end was never reached with the canvas taken at full size.
+		local room = body.CanvasSize.Y.Offset * shrink() - body.AbsoluteWindowSize.Y
+		if room <= 4 or body.CanvasPosition.Y >= room - 12 then setReady(true, 0.2) end
 	end
 	if o.MustScroll ~= false and not short then
 		setReady(false, 0)
 		connect(body:GetPropertyChangedSignal("CanvasPosition"), check)
+		-- (scrolled to the end while the card was still growing into place)
+		connect(body:GetPropertyChangedSignal("AbsoluteWindowSize"), function()
+			if body.CanvasPosition.Y > 0 then check() end
+		end)
 	else
 		note.Text = idle
 	end
