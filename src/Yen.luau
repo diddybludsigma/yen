@@ -1,7 +1,7 @@
 -- Yen interface library (source).
 -- The design lives in StarterGui.Yen. The build step swaps the EMBED and ICONS lines for the packed GUI tree and icon data.
 local NAME = "Yen"
-local VERSION = "1.4.3"
+local VERSION = "1.4.4"
 
 local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
@@ -1822,6 +1822,7 @@ function Window:_applyLayout(animate)
 		barSize = UDim2.new(0, w, 1, -BAR)
 		pagePos, pageSize = UDim2.fromOffset(w, BAR), UDim2.new(1, -w, 1, -BAR)
 	end
+	self.Rest.Size = UDim2.fromOffset(WIDTH + pageSize.X.Offset, HEIGHT + pageSize.Y.Offset)
 	local function configure()
 		layout.FillDirection = horizontal and Enum.FillDirection.Horizontal or Enum.FillDirection.Vertical
 		layout.VerticalAlignment = horizontal and Enum.VerticalAlignment.Center or Enum.VerticalAlignment.Top
@@ -1860,16 +1861,30 @@ function Window:_applyLayout(animate)
 	end)
 end
 
+-- Only the page on show stands in the window, the others wait in Rest, a hidden frame next to it. Roblox
+-- works out the place of everything in the window again in every frame in which the window moves or
+-- changes size, also of what is hidden, and the tabs of one script can hold tens of thousands of things.
+-- What is in Rest is not worked out at all until it is shown, because Rest is hidden as well. It is part of
+-- the same ScreenGui, so new colours and corners reach the pages in it too, and it is as big as the page
+-- area and scaled like the window, so nothing in a page changes size on the way.
+function Window:_showPage(page, on)
+	page.Visible = on
+	local at = page.Parent
+	if not at or not on and at ~= self.Pages then return end
+	self.Rest.Scale.Scale = self:_baseScale()
+	page.Parent = on and self.Pages or self.Rest
+end
+
 function Window:SelectTab(tab)
 	if self.Searching then self.SearchBox.Text = "" end -- leaving search puts every control back first
 	if self.Selected == tab then return end
 	local prev = self.Selected
 	self.Selected = tab
 	if prev then
-		prev.Page.Visible = false
+		self:_showPage(prev.Page, false)
 		prev:_style(0.18)
 	end
-	tab.Page.Visible = true
+	self:_showPage(tab.Page, true)
 	tab:_style(0.18)
 	tab.Page.CanvasPosition = Vector2.zero
 	self:_slideIn(tab.Page)
@@ -1891,7 +1906,8 @@ end
 
 function Window:_watchCanvas(page)
 	local function canvas()
-		local s = self.Root.Scale.Scale
+		local at = page.Parent
+		local s = at == self.Pages and self.Root.Scale.Scale or at == self.Rest and at.Scale.Scale or 1
 		local h = math.max(page.Left.AbsoluteSize.Y, page.Right.AbsoluteSize.Y) / math.max(s, 0.01)
 		page.CanvasSize = UDim2.fromOffset(0, h + 14 + (page:GetAttribute("Y") or 14))
 	end
@@ -1916,9 +1932,9 @@ function Window:_search()
 	if q == "" then
 		if self.Searching then
 			self.Searching = false
-			page.Visible = false
+			self:_showPage(page, false)
 			if self.Selected then
-				self.Selected.Page.Visible = true
+				self:_showPage(self.Selected.Page, true)
 				self:_slideIn(self.Selected.Page)
 			end
 		end
@@ -1926,8 +1942,8 @@ function Window:_search()
 	end
 	if not self.Searching then
 		self.Searching = true
-		if self.Selected then self.Selected.Page.Visible = false end
-		page.Visible = true
+		if self.Selected then self:_showPage(self.Selected.Page, false) end
+		self:_showPage(page, true)
 		page.CanvasPosition = Vector2.zero
 		self:_slideIn(page)
 	end
@@ -2109,7 +2125,7 @@ function Window:AddTab(o)
 	local page = Gui.Templates.Page:Clone()
 	page.Name = tab.Title
 	page.Visible = false
-	page.Parent = self.Pages
+	page.Parent = self.Rest
 	tab.Button, tab.Page = b, page
 
 	self:_watchCanvas(page)
@@ -2996,12 +3012,12 @@ function Section:AddDropdown(o)
 	local box, list = root.Box, root.List
 	list.Size = UDim2.new(1, -2, 0, 0)
 	local multi = o.Multi == true
-	local options, buttons, chosen, open = {}, {}, {}, false
+	local options, buttons, chosen, open = {}, nil, {}, false -- the rows are only made when the list is first opened
 	local function height()
 		local n = math.clamp(#options, 1, 5)
 		return n * 28 + (n - 1) * 2 + 8
 	end
-	local function render()
+	local function render(time)
 		if multi then
 			local picked = {}
 			for _, opt in options do if chosen[opt] then table.insert(picked, tostring(opt)) end end
@@ -3010,36 +3026,16 @@ function Section:AddDropdown(o)
 		else
 			box.Value.Text = el.Value ~= nil and tostring(el.Value) or "Select…"
 		end
-		for opt, b in buttons do
+		for opt, b in buttons or {} do
 			local on = (multi and chosen[opt] == true) or (not multi and el.Value == opt)
 			b.Check.Visible = on
-			tween(b, 0.12, { BackgroundTransparency = on and 0.86 or 1 })
-			setToken(b.Title, "Fg", on and "Text" or "SubText", 0.12)
+			tween(b, time, { BackgroundTransparency = on and 0.86 or 1 })
+			setToken(b.Title, "Fg", on and "Text" or "SubText", time)
 		end
 	end
-	local function setOpen(v)
-		open = v
-		local h = height()
-		-- the list grows with the row, so it keeps its rounded bottom edge the whole way
-		tween(list, 0.25, { Size = UDim2.new(1, -2, 0, v and h or 0) })
-		tween(root, 0.25, { Size = UDim2.new(1, 0, 0, v and (64 + h) or 56) })
-		tween(box.Chevron, 0.25, { Rotation = v and 180 or 0 })
-		setToken(box:FindFirstChildOfClass("UIStroke"), "Col", v and "Accent" or "Stroke", 0.15)
-	end
-	local function choose(opt, silent)
-		if multi then
-			chosen[opt] = not chosen[opt] or nil
-		else
-			el.Value = opt
-			setOpen(false)
-		end
-		render()
-		if not silent then fire(o.Callback, el.Value) end
-	end
-	function el:HasOption(opt) return table.find(options, opt) ~= nil end
-	function el:SetOptions(new)
-		for _, b in buttons do b:Destroy() end
-		options, buttons = table.clone(new), {}
+	local choose
+	local function fill()
+		buttons = {}
 		for i, opt in options do
 			local b = Gui.Templates.DropdownOption:Clone()
 			b.Name = tostring(opt)
@@ -3047,10 +3043,36 @@ function Section:AddDropdown(o)
 			b.LayoutOrder = i
 			b.Parent = list
 			buttons[opt] = b
-			connect(b.MouseButton1Click, function() choose(opt) end)
+			b.MouseButton1Click:Connect(function() choose(opt) end)
 		end
+		render(0)
+	end
+	local function setOpen(v)
+		open = v
+		if v and not buttons then fill() end
+		local h = height()
+		-- the list grows with the row, so it keeps its rounded bottom edge the whole way
+		tween(list, 0.25, { Size = UDim2.new(1, -2, 0, v and h or 0) })
+		tween(root, 0.25, { Size = UDim2.new(1, 0, 0, v and (64 + h) or 56) })
+		tween(box.Chevron, 0.25, { Rotation = v and 180 or 0 })
+		setToken(box:FindFirstChildOfClass("UIStroke"), "Col", v and "Accent" or "Stroke", 0.15)
+	end
+	function choose(opt, silent)
+		if multi then
+			chosen[opt] = not chosen[opt] or nil
+		else
+			el.Value = opt
+			setOpen(false)
+		end
+		render(0.12)
+		if not silent then fire(o.Callback, el.Value) end
+	end
+	function el:HasOption(opt) return table.find(options, opt) ~= nil end
+	function el:SetOptions(new)
+		for _, b in buttons or {} do b:Destroy() end
+		options, buttons = table.clone(new), nil
 		if open then setOpen(true) end
-		render()
+		render(0)
 	end
 	function el:Set(v, silent)
 		if multi then
@@ -3059,7 +3081,7 @@ function Section:AddDropdown(o)
 		else
 			self.Value = v
 		end
-		render()
+		render(0.12)
 		if not silent then fire(o.Callback, self.Value) end
 	end
 	connect(box.MouseButton1Click, function() setOpen(not open) end)
@@ -3379,7 +3401,7 @@ function Window:_buildHome(h)
 	local y = 14 + top.Size.Y.Offset + 12
 	page:SetAttribute("Y", y)
 	page.Left.Position, page.Right.Position = UDim2.fromOffset(14, y), UDim2.new(0.5, 6, 0, y)
-	page.Parent = self.Pages
+	page.Parent = self.Rest
 	tab.Page = page
 	self:_watchCanvas(page)
 	self.Home = tab
@@ -3668,7 +3690,7 @@ function Window:_buildProfile()
 	local y = 14 + top.Size.Y.Offset + 12
 	page:SetAttribute("Y", y)
 	page.Left.Position, page.Right.Position = UDim2.fromOffset(14, y), UDim2.new(0.5, 6, 0, y)
-	page.Parent = self.Pages
+	page.Parent = self.Rest
 	tab.Page = page
 	self:_watchCanvas(page)
 	self.Profile = tab
@@ -3725,8 +3747,9 @@ function Window:_buildProfile()
 	months.ClipsDescendants = false
 	local shownWeeks, summary = 0, ""
 	local function weeksThatFit()
-		local s = math.max(self.Root.Scale.Scale, 0.01)
-		return math.clamp(math.floor((grid.AbsoluteSize.X / s + (PITCH - CELL)) / PITCH), 4, 53), grid.AbsoluteSize.X / s
+		-- measured by the page's own height: this also runs right after the page was put in the window
+		local width = math.round(grid.AbsoluteSize.X * top.Size.Y.Offset / math.max(top.AbsoluteSize.Y, 1))
+		return math.clamp(math.floor((width + (PITCH - CELL)) / PITCH), 4, 53), width
 	end
 	local function drawHeat()
 		local weeks, width = weeksThatFit()
@@ -4759,10 +4782,18 @@ function Library:CreateWindow(o)
 	root.AnchorPoint = Vector2.new(0.5, 0)
 	self:_place()
 
+	local rest = Instance.new("Frame") -- where the pages that are not on show wait, see _showPage
+	rest.Name = "Rest"
+	rest.BackgroundTransparency = 1
+	rest.Visible = false
+	root.Scale:Clone().Parent = rest
+	rest.Parent = Gui
+	self.Rest = rest
+
 	local results = Gui.Templates.Page:Clone()
 	results.Name = "SearchResults"
 	results.Visible = false
-	results.Parent = self.Pages
+	results.Parent = self.Rest
 	local empty = Gui.Templates.SearchEmpty:Clone()
 	empty.Visible = false
 	empty.Parent = results
