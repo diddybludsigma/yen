@@ -1,7 +1,7 @@
 -- Yen interface library (source).
 -- The design lives in StarterGui.Yen. The build step swaps the EMBED and ICONS lines for the packed GUI tree and icon data.
 local NAME = "Yen"
-local VERSION = "1.4.4"
+local VERSION = "1.4.5"
 
 local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
@@ -592,11 +592,21 @@ local function hoverFade(btn, from, to)
 end
 
 ---------------------------------------------------------------------- gui lifecycle
+-- Some executors hide interfaces in a second CoreGui of their own. Seen since 25 December 2026 on displays scaled
+-- in Windows (150 %): in there a window is drawn without the scale while its clipping keeps it, so it is small and
+-- nearly empty. Roblox's own CoreGui is drawn right, so on a scaled display the window goes there.
+local function drawnWrong(hui)
+	if not hui:IsA("CoreGui") or hui == game:GetService("CoreGui") then return false end
+	local ok, scale = pcall(function() return GuiService:GetRawScreenScale() end)
+	return not ok or type(scale) ~= "number" or math.abs(scale - 1) > 0.01
+end
 local function mount(gui)
-	local parent
+	local parent, second
 	if env.gethui then
 		local ok, hui = pcall(env.gethui)
-		if ok and typeof(hui) == "Instance" then parent = hui end
+		if ok and typeof(hui) == "Instance" then
+			if drawnWrong(hui) then second = hui else parent = hui end
+		end
 	end
 	if not parent then
 		local ok, core = pcall(function()
@@ -604,7 +614,7 @@ local function mount(gui)
 			local probe = Instance.new("Folder"); probe.Parent = c; probe:Destroy()
 			return c
 		end)
-		if ok then parent = core end
+		parent = ok and core or second
 	end
 	local playerGui = LocalPlayer:WaitForChild("PlayerGui")
 	gui.Parent = parent or playerGui

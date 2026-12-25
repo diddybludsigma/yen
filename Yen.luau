@@ -1,6 +1,6 @@
 -- Yen interface library (single-file build). Generated from the Studio design; edit there, then re-pack.
 local NAME = "Yen"
-local VERSION = "1.4.4"
+local VERSION = "1.4.5"
 local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
@@ -559,11 +559,18 @@ local function hoverFade(btn, from, to)
 connect(btn.MouseEnter, function() tween(btn, 0.12, { BackgroundTransparency = to }) end)
 connect(btn.MouseLeave, function() tween(btn, 0.2, { BackgroundTransparency = from }) end)
 end
+local function drawnWrong(hui)
+if not hui:IsA("CoreGui") or hui == game:GetService("CoreGui") then return false end
+local ok, scale = pcall(function() return GuiService:GetRawScreenScale() end)
+return not ok or type(scale) ~= "number" or math.abs(scale - 1) > 0.01
+end
 local function mount(gui)
-local parent
+local parent, second
 if env.gethui then
 local ok, hui = pcall(env.gethui)
-if ok and typeof(hui) == "Instance" then parent = hui end
+if ok and typeof(hui) == "Instance" then
+if drawnWrong(hui) then second = hui else parent = hui end
+end
 end
 if not parent then
 local ok, core = pcall(function()
@@ -571,7 +578,7 @@ local c = game:GetService("CoreGui")
 local probe = Instance.new("Folder"); probe.Parent = c; probe:Destroy()
 return c
 end)
-if ok then parent = core end
+parent = ok and core or second
 end
 local playerGui = LocalPlayer:WaitForChild("PlayerGui")
 gui.Parent = parent or playerGui
