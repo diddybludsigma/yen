@@ -1,6 +1,6 @@
 -- Yen interface library (single-file build). Generated from the Studio design; edit there, then re-pack.
 local NAME = "Yen"
-local VERSION = "1.4.5"
+local VERSION = "1.4.6"
 local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
@@ -454,6 +454,7 @@ local Config = {
 Layout = "Sidebar", Palette = "Midnight", Accent = "Violet", Corners = "Soft", Scale = "Default", SetupDone = false,
 Reorder = false, SmallMinimize = false, KeybindList = true, Watermark = true, Island = true, Order = {}, Pos = {},
 Theme = "", -- the name of a theme somebody made; while it is set it stands in for the palette and the accent
+MenuKey = "", -- the show/hide key picked in Settings, by name; empty means the one the script asks for
 }
 local THEME_KEYS = { "Background", "Surface", "SurfaceAlt", "Stroke", "Text", "SubText", "Accent", "OnAccent" }
 local CUSTOM = {} -- name -> { Background = "0E0F14", ... }
@@ -488,6 +489,11 @@ Store.save("themes.json", out)
 end
 local VALID = { Layout = LAYOUTS, Palette = PALETTES, Accent = ACCENTS, Corners = CORNERS, Scale = SCALES }
 local FLAGS = { SetupDone = true, Reorder = true, SmallMinimize = true, KeybindList = true, Watermark = true, Island = true }
+local function keyFrom(name)
+if typeof(name) ~= "string" or name == "" or name == "Unknown" then return nil end
+local ok, key = pcall(function() return Enum.KeyCode[name] end)
+return ok and key or nil
+end
 local function loadConfig()
 local raw = Store.read("config.json")
 if not raw then return end
@@ -500,6 +506,8 @@ elseif key == "Order" or key == "Pos" then
 if typeof(value) == "table" then Config[key] = value end
 elseif key == "Theme" then
 if typeof(value) == "string" then Config.Theme = value end
+elseif key == "MenuKey" then
+if keyFrom(value) then Config.MenuKey = value end
 elseif VALID[key] and VALID[key][value] then
 Config[key] = value
 end
@@ -3855,7 +3863,11 @@ autoLoad:Set(keep ~= nil and Configs.Data.auto == keep, true)
 end)
 end
 local misc = tab:AddSection({ Title = "Controls", Side = "Right" })
-misc:AddKeybind({ Title = "Show / hide menu", Default = self.ToggleKey, Changed = function(key) self.ToggleKey = key end })
+misc:AddKeybind({ Title = "Show / hide menu", Default = self.ToggleKey, Changed = function(key)
+self.ToggleKey = key
+Config.MenuKey = key and key.Name or ""
+saveConfig()
+end })
 misc:AddButton({ Title = "Run setup again", Callback = function()
 self:SetVisible(false)
 task.wait(0.2)
@@ -3865,7 +3877,7 @@ self:SetVisible(true)
 end })
 misc:AddButton({ Title = "Unload", Callback = function() Library:Unload() end })
 misc:AddDivider()
-misc:AddParagraph({ Title = NAME .. " v" .. VERSION, Content = "Layout, palette, size and box order are saved and restored the next time the interface loads. More interface options live in the island at the top of the screen." })
+misc:AddParagraph({ Title = NAME .. " v" .. VERSION, Content = "Layout, palette, size, box order and the menu key are saved and restored the next time the interface loads. More interface options live in the island at the top of the screen." })
 self.SettingsTab = tab
 end
 local function esc(str)
@@ -4400,7 +4412,7 @@ if typeof(premium) ~= "table" then premium = nil end
 local self = setmetatable({
 Root = root, Card = card, TabBar = card.TabBar, List = card.TabBar.List, Pages = card.Pages, Title = title,
 SearchBox = top.Search.Box, Tabs = {}, Selected = nil, Visible = false, Minimized = false, Searching = false,
-ToggleKey = o.ToggleKey or Enum.KeyCode.RightShift, _tabOrder = 0, _bindCount = 0, _found = {},
+ToggleKey = keyFrom(Config.MenuKey) or o.ToggleKey or Enum.KeyCode.RightShift, _tabOrder = 0, _bindCount = 0, _found = {},
 HasIsland = o.Island ~= false,
 HasPremium = premium ~= nil, Premium = premium ~= nil and premium.Active == true, _premium = premium or {},
 }, Window)
